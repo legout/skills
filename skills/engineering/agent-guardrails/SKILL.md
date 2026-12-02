@@ -22,7 +22,7 @@ Every finding (review comment, test request, rerun request, security concern) ne
 4. material impact;
 5. a proportionate response.
 
-Never drop a real reachable defect, a required test, or a written convention just to reduce noise. When the proven fix is large or out of scope, tell the human in one sentence. Do not hide it, and do not fix it automatically.
+Never drop a real reachable defect, a required test, or a written convention just to reduce noise. When the proven fix is large or out of scope, tell the human in one sentence. Do not hide it, and do not fix it automatically. Large means beyond the approved scope of the task, or a public interface, data format or dependency change that scope does not already name; inside the approved scope a fix is never handed back for size alone.
 
 **Security** applies only when the change touches a boundary: untrusted or external input (files, queries, network), credentials, auth, or dependency changes. A security finding needs a named asset, a realistic attacker, and a working attack path through real use. Stolen-secret, broken-TLS, malicious-admin, and generic-hardening stories are not findings. When no boundary is touched, write `security: n/a`. When a genuine boundary lacks the facts to judge it, mark it `unverified` and ask. Written safety rules always apply.
 
@@ -31,7 +31,7 @@ Never drop a real reachable defect, a required test, or a written convention jus
 - **Justify each check**: name a reachable failure, give an independently justified expected result, and use the cheapest stable seam that catches the failure.
 - **Test-first**: for new non-trivial behavior, write one failing test first when practical. Write one focused test per uncovered behavior, and none when existing coverage applies. Before writing a new test, search the existing ones and extend or sharpen one instead.
 - **Independent oracle**: expected values come from requirements, hand-worked examples, a trusted reference, or a real bug. Never copy them from implementation output or from another agent's agreement. Assert observable behavior. Use mocks or private-shape assertions only where a contract requires them.
-- **No ceremony**: no automatic broad suites, coverage quotas, certification matrices, mutation campaigns, or repeat-until-green. Mandatory project or CI gates and explicit authorization still bind. Raise a budget conflict before running anything.
+- **No ceremony**: no automatic broad suites, coverage quotas, certification matrices, mutation campaigns, or repeat-until-green. Mandatory project or CI gates and explicit authorization still bind. Reuse passing evidence that satisfies a mandatory gate; otherwise run it and state its cost, asking first only if it would exceed a budget the human set.
 - **Reuse evidence**: passing evidence stays valid across handoffs, commits, and identical-content merges as long as the relevant code, tests, inputs, and environment still match. Rerun only for a relevant change or a specific hypothesis, never to earn a "final" label. Formatting or prose changes keep behavioral proof valid unless that text is itself the tested contract.
 - **A failure authorizes nothing broader**: investigate the named failure. Do not widen the suite or weaken expectations. Stop or escalate instead of looping.
 - **Retiring tests**: retire a test only for behavior that was itself retired, or when a surviving assertion is mapped to it. AI authorship is not evidence for deletion. To slim a suite, use `test-diet`.
@@ -50,12 +50,12 @@ Never drop a real reachable defect, a required test, or a written convention jus
 1. **Dispatch**: paste the Reviewer Dispatch block below into the fresh reviewer's prompt, filled in with the criteria, written rules, and real-use context. A link is not enough, because fresh agents may not read AGENTS.md or this skill.
 2. **Reviewer**: returns findings and a verdict of `pass` or `fix-first`, then stops. It never repairs code or starts a re-review.
 3. **Disposition, before any repair**: when a finding fails the gate, reject it in one line. When it needs a small in-scope fix, fix it. When the right fix is large or out of scope, hand it to the human.
-4. **One fix pass, then one delta recheck** covering only the fix and the behavior it changes. If the same finding survives an honest fix, ask the human. There is no third round.
-5. **Close**: restate the approved task in one sentence, compare the result against it, and choose accept / fix / hand back / ask. Do not create evidence ledgers or sign-off artifacts.
+4. **One fix pass, then one delta recheck** covering only the fix and the behavior it changes. If the same finding survives an honest fix, ask the human. The cap stops agent-driven loops only: the human's answer to that question (continue, fix again, recheck) authorizes the next round or as many as it names, and a project gate that requires an independent recheck before merge authorizes that recheck, not another fix pass; if it does not pass, ask the human. Never refuse a recheck the human asked for, never make the human do the review, and name a rule conflict in one line instead of parking the work on it.
+5. **Close**: restate the approved task in one sentence, compare the result against it, and choose accept / fix / hand back / ask. Do not create evidence ledgers or sign-off artifacts beyond the report the project's workflow asks for.
 
 ## Authority
 
-Creating or maintaining a skill grants none of the following: product repair, approval, access to production data or the user's browser, dependency installs, restarts, pushes, PRs, releases, or new capabilities.
+Creating or maintaining a skill grants none of the following: product repair, approval, access to production data or the user's browser, dependency installs, restarts, pushes, PRs, releases, or new capabilities. A separate grant in the approved task or project workflow still applies, but only to the actor, action and scope it authorizes.
 
 ## Reviewer Dispatch
 
@@ -76,7 +76,10 @@ broken-TLS, malicious-admin or generic-hardening stories. If a genuine
 security boundary lacks facts, mark that criterion unverified.
 Tests: request one only for a named reachable scenario and regression
 that no existing test covers; prefer sharpening an existing test.
-Coverage percentage is not a reason.
+Coverage percentage is not a reason. An oracle finding names the
+concrete wrong expected value or the requirement or written rule it
+contradicts, such as a value copied from implementation output;
+preferring another valid derivation is taste.
 Reruns: passing evidence survives this handoff while the relevant code, tests,
 inputs, and environment still match; request a rerun only for a relevant
 delta or specific hypothesis, never a fresh label or ceremony. A failing
