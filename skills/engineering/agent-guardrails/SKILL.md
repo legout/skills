@@ -32,8 +32,8 @@ Never drop a real reachable defect, a required test, or a written convention jus
 - **Test-first**: for new non-trivial behavior, write one failing test first when practical. Write one focused test per uncovered behavior, and none when existing coverage applies. Before writing a new test, search the existing ones and extend or sharpen one instead.
 - **Independent oracle**: expected values come from requirements, hand-worked examples, a trusted reference, or a real bug. Never copy them from implementation output or from another agent's agreement. Assert observable behavior. Use mocks or private-shape assertions only where a contract requires them.
 - **No ceremony**: no automatic broad suites, coverage quotas, certification matrices, mutation campaigns, or repeat-until-green. Mandatory project or CI gates and explicit authorization still bind. Reuse passing evidence that satisfies a mandatory gate; otherwise run it and state its cost, asking first only if it would exceed a budget the human set.
-- **Reuse evidence**: passing evidence stays valid across handoffs, commits, and identical-content merges as long as the relevant code, tests, inputs, and environment still match. Rerun only for a relevant change or a specific hypothesis, never to earn a "final" label. Formatting or prose changes keep behavioral proof valid unless that text is itself the tested contract.
-- **A failure authorizes nothing broader**: investigate the named failure. Do not widen the suite or weaken expectations. Stop or escalate instead of looping.
+- **Reuse evidence**: before every run, compare the delta with the check's code, tests, inputs, dependencies and environment. Reuse passing evidence across commits and handoffs when those remain applicable; a new SHA, role or final label alone is not a reason to rerun. Run only checks affected by the delta or a specific failure hypothesis. An explicit exact-head gate still binds; never present reused evidence as a run on a different SHA.
+- **A failure authorizes nothing broader**: investigate the named failure with the smallest relevant check; do not automatically rerun a full suite after a fix. Required gates still bind. Do not weaken expectations; stop or escalate instead of looping.
 - **Retiring tests**: retire a test only for behavior that was itself retired, or when a surviving assertion is mapped to it. AI authorship is not evidence for deletion. To slim a suite, use `test-diet`.
 
 ## Verification claims
@@ -80,10 +80,11 @@ Coverage percentage is not a reason. An oracle finding names the
 concrete wrong expected value or the requirement or written rule it
 contradicts, such as a value copied from implementation output;
 preferring another valid derivation is taste.
-Reruns: passing evidence survives this handoff while the relevant code, tests,
-inputs, and environment still match; request a rerun only for a relevant
-delta or specific hypothesis, never a fresh label or ceremony. A failing
-check does not authorize broader suites or weakened assertions.
+Reruns: compare the delta with the check's code, tests, inputs, dependencies
+and environment; reuse applicable passing evidence across commits and roles.
+A new SHA alone is not a rerun reason. Request only checks affected by the
+delta or a specific failure hypothesis; explicit exact-head gates still bind.
+A failing check does not authorize broader suites or weakened assertions.
 Out-of-scope issues: one line max, never blocking; if the right fix is big,
 say so in the verdict rather than listing it as fix-first.
 Cover the criteria, real risks and written rules; verdict: pass or fix-first.
