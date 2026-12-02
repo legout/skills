@@ -86,56 +86,6 @@
       "mode": "adapted"
     },
     {
-      "local": "skills/workflow/orchestrate-implementation/SKILL.md",
-      "source": "skills/agent-orchestration/git-worktree/SKILL.md",
-      "repository": "https://github.com/davidondrej/skills",
-      "branch": "main",
-      "commit": "11dee2ebc2d045806b686ba0b57746f1e3d7e331",
-      "license": "MIT",
-      "copyright": "Copyright (c) 2026 David Ondrej",
-      "mode": "adapted"
-    },
-    {
-      "local": "skills/workflow/orchestrate-implementation/SKILL.md",
-      "source": "skills/engineering/tdd/SKILL.md",
-      "repository": "https://github.com/mattpocock/skills",
-      "branch": "main",
-      "commit": "3cca18b368ae95cdbdebbff572ccafa662551015",
-      "license": "MIT",
-      "copyright": "Copyright (c) 2026 Matt Pocock",
-      "mode": "adapted"
-    },
-    {
-      "local": "skills/workflow/orchestrate-implementation/SKILL.md",
-      "source": "skills/engineering/tdd/tests.md",
-      "repository": "https://github.com/mattpocock/skills",
-      "branch": "main",
-      "commit": "3cca18b368ae95cdbdebbff572ccafa662551015",
-      "license": "MIT",
-      "copyright": "Copyright (c) 2026 Matt Pocock",
-      "mode": "adapted"
-    },
-    {
-      "local": "skills/workflow/orchestrate-implementation/SKILL.md",
-      "source": "skills/engineering/tdd/mocking.md",
-      "repository": "https://github.com/mattpocock/skills",
-      "branch": "main",
-      "commit": "3cca18b368ae95cdbdebbff572ccafa662551015",
-      "license": "MIT",
-      "copyright": "Copyright (c) 2026 Matt Pocock",
-      "mode": "adapted"
-    },
-    {
-      "local": "skills/workflow/orchestrate-implementation/SKILL.md",
-      "source": "skills/using-git-worktrees/SKILL.md",
-      "repository": "https://github.com/obra/superpowers",
-      "branch": "main",
-      "commit": "b36e0829c6d0140e93cfef2ca599b1b07d4a7797",
-      "license": "MIT",
-      "copyright": "Copyright (c) 2025 Jesse Vincent",
-      "mode": "adapted"
-    },
-    {
       "local": "skills/workflow/merge-worktree/SKILL.md",
       "source": "skills/finishing-a-development-branch/SKILL.md",
       "repository": "https://github.com/obra/superpowers",
@@ -4668,46 +4618,6 @@
       "mode": "adapted"
     },
     {
-      "local": "skills/workflow/orchestrate-implementation/references/git-handoff.md",
-      "source": "skills/agent-orchestration/git-worktree/SKILL.md",
-      "repository": "https://github.com/davidondrej/skills",
-      "branch": "main",
-      "commit": "11dee2ebc2d045806b686ba0b57746f1e3d7e331",
-      "license": "MIT",
-      "copyright": "Copyright (c) 2026 David Ondrej",
-      "mode": "adapted"
-    },
-    {
-      "local": "skills/workflow/orchestrate-implementation/references/manifest-and-briefs.md",
-      "source": "skills/agent-orchestration/git-worktree/SKILL.md",
-      "repository": "https://github.com/davidondrej/skills",
-      "branch": "main",
-      "commit": "11dee2ebc2d045806b686ba0b57746f1e3d7e331",
-      "license": "MIT",
-      "copyright": "Copyright (c) 2026 David Ondrej",
-      "mode": "adapted"
-    },
-    {
-      "local": "skills/workflow/orchestrate-implementation/references/pi-dispatch.md",
-      "source": "skills/agent-orchestration/git-worktree/SKILL.md",
-      "repository": "https://github.com/davidondrej/skills",
-      "branch": "main",
-      "commit": "11dee2ebc2d045806b686ba0b57746f1e3d7e331",
-      "license": "MIT",
-      "copyright": "Copyright (c) 2026 David Ondrej",
-      "mode": "adapted"
-    },
-    {
-      "local": "skills/workflow/orchestrate-implementation/references/review-and-recovery.md",
-      "source": "skills/agent-orchestration/git-worktree/SKILL.md",
-      "repository": "https://github.com/davidondrej/skills",
-      "branch": "main",
-      "commit": "11dee2ebc2d045806b686ba0b57746f1e3d7e331",
-      "license": "MIT",
-      "copyright": "Copyright (c) 2026 David Ondrej",
-      "mode": "adapted"
-    },
-    {
       "local": "skills/engineering/deslop/references/review.md",
       "source": "pstack/skills/poteto-mode/SKILL.md",
       "repository": "https://github.com/cursor/plugins",
@@ -4830,36 +4740,6 @@
     {
       "local": "skills/workflow/write-implementation-plan/SKILL.md",
       "source": "pstack/skills/poteto-mode/playbooks/multi-phase-plan.md",
-      "repository": "https://github.com/cursor/plugins",
-      "branch": "main",
-      "commit": "93b00b89ef425a9c1bac0d0b317dfc49c930ac99",
-      "license": "MIT",
-      "copyright": "Copyright (c) 2026 Cursor",
-      "mode": "adapted"
-    },
-    {
-      "local": "skills/workflow/orchestrate-implementation/SKILL.md",
-      "source": "pstack/skills/poteto-mode/SKILL.md",
-      "repository": "https://github.com/cursor/plugins",
-      "branch": "main",
-      "commit": "93b00b89ef425a9c1bac0d0b317dfc49c930ac99",
-      "license": "MIT",
-      "copyright": "Copyright (c) 2026 Cursor",
-      "mode": "adapted"
-    },
-    {
-      "local": "skills/workflow/orchestrate-implementation/SKILL.md",
-      "source": "pstack/skills/poteto-mode/playbooks/orchestrate.md",
-      "repository": "https://github.com/cursor/plugins",
-      "branch": "main",
-      "commit": "93b00b89ef425a9c1bac0d0b317dfc49c930ac99",
-      "license": "MIT",
-      "copyright": "Copyright (c) 2026 Cursor",
-      "mode": "adapted"
-    },
-    {
-      "local": "skills/workflow/orchestrate-implementation/SKILL.md",
-      "source": "pstack/skills/poteto-mode/playbooks/feature.md",
       "repository": "https://github.com/cursor/plugins",
       "branch": "main",
       "commit": "93b00b89ef425a9c1bac0d0b317dfc49c930ac99",

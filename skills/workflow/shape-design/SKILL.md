@@ -39,7 +39,7 @@ Present the question and cheapest valid probe in 2–3 sentences, then get appro
 
 ## Bounded change
 
-Ask only material questions. Present a short design covering behavior, files, error cases, and tests. Obtain explicit approval before mutation. An explicitly approved bounded design is the bounded-change equivalent of an approved behavioral source; run the capture checkpoint proportionately. Then hand the approved in-chat design to `orchestrate-implementation`; do not implement it here.
+Ask only material questions. Present a short design covering behavior, files, error cases, and tests. Obtain explicit approval before mutation. An explicitly approved bounded design is the bounded-change equivalent of an approved behavioral source; run the capture checkpoint proportionately. Then hand the approved in-chat design on: in a Foreman project (`.foreman/profile` exists) to the Foreman (`/factory-job` for one bounded change, `/to-issues` for a plan); otherwise ask the owner how to execute it. Do not implement it here.
 
 ## Architectural change
 

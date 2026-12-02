@@ -22,10 +22,6 @@ Determine these inputs from the request and repository:
 
 Use the repository default branch only when unambiguous. If authorization is incomplete, offer: merge locally, open a PR without merging, open and merge a PR after checks, or keep the branch unchanged. Opening a PR never authorizes merging it. A local merge never authorizes a push.
 
-## Candidate handoff from orchestrate-implementation
-
-When the source is an orchestrator candidate, accept only a registered parent-owned candidate worktree and branch. The handoff must name the pinned candidate base/head, exact verified range, assembled lane commits, focused validation, final verification evidence for the assembled candidate (which empirical journeys ran, with results), any required independent review evidence (high-risk or contract conformance; otherwise parent inspection), and authorization state. Do not substitute a deleted worker path, the target branch's current `HEAD`, or a worker-reported SHA for the candidate tree. A candidate handoff does not grant push, PR merge, deploy, or release authority. Validation evidence may be reused only where the relevant code, tests, inputs, and environment still match the exact source content; the integration commit, refs, and artifact identity are always verified fresh.
-
 ## Preflight
 
 1. Run `git worktree list --porcelain`. Require the source to be a registered worktree on a non-detached branch.

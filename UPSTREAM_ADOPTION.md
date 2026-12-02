@@ -30,7 +30,7 @@ architecture survey ─┐
 project vision ──────┼─> shape-design ──> write-implementation-plan
                     │        | spike               |
                     │        v                     v
-                    └── prototype-question   orchestrate-implementation
+                    └── prototype-question   foreman (legout/foreman)
                                              |
                                              v
                                       merge-worktree
@@ -39,7 +39,7 @@ unexpected failure -> systematic-debugging
 completion claim   -> verification-before-completion
 ```
 
-No standalone skill may compete with `orchestrate-implementation` for worker or worktree lifecycle, or with `merge-worktree` for integration and cleanup.
+No standalone skill may compete with Foreman (`legout/foreman`, which replaced the retired `orchestrate-implementation`) for worker or worktree lifecycle, or with `merge-worktree` for integration and cleanup.
 
 ## David Ondrej requests
 
@@ -50,7 +50,7 @@ Source pin: `davidondrej/skills@11dee2ebc2d045806b686ba0b57746f1e3d7e331`.
 | `herdr` | Merge | `terminal-session-control`; retain the `HERDR_ENV` guard for legacy TUI only, caller-context discovery, read-before-send, and native waits. Desktop app/core use `herdr-app`/`hc` without that legacy guard. Remove unsafe auto-approval, invented session targeting, and personal model advice. Canonical Herdr is also cited. |
 | `bb-cli` | Reject | A fast-moving privileged product manual should come from BB's installed CLI skill and live `bb help`, not a small third-party snapshot. It would also overlap orchestration. |
 | `cmux` | Merge | `terminal-session-control`; retain explicit live target discovery, read-before-send, focus preservation, and live-help authority. Omit browser cookies, personal settings, topology mutation, and socket internals. Canonical cmux is reference-only because its source is GPL. |
-| `git-worktree` | Merge | Safety and bootstrap rules move into `orchestrate-implementation`; no second worktree creator. |
+| `git-worktree` | Merge | Safety and bootstrap rules moved into the retired `orchestrate-implementation`; Foreman (`legout/foreman`) now owns worktree creation; no second worktree creator. |
 | `pi-custom-model` | Adapt | Retain the narrow Pi-specific registration workflow and companion manual-invocation metadata, but replace static provider, fallback, schema, and restart claims with installed-version discovery and a verify-before-default gate. |
 | `global-agent-guardrails` | Defer | Cross-runtime enforcement would require real adapters, installation logic, explicit fail modes, and end-to-end tests. Prose alone must not imply protection. |
 | `deep-research` | Defer | The requested skill depends on DeepAPI. More popular alternatives are backend-specific and require an explicit spend, privacy, and provider decision. |
@@ -73,7 +73,7 @@ Source pin: `mattpocock/skills@3cca18b368ae95cdbdebbff572ccafa662551015`.
 | `domain-modeling` | Merge | `shape-design`; retain ambiguity challenges, concrete scenarios, glossary updates, and the strict ADR threshold without fixed paths. |
 | `improve-codebase-architecture` | Adapt | `review-codebase-architecture`; keep hotspot selection, deletion test, and ranking, but make the skill report-only. |
 | `prototype` | Adapt | `prototype-question`; preserve one-question logic/UI branches and durable verdict, while keeping artifacts explicitly disposable. |
-| `tdd` | Merge | `orchestrate-implementation`'s `new-test` obligation; retain public seams, independent expected values, boundary mocks, and vertical red/green slices without creating another implementation router. |
+| `tdd` | Merge | The retired `orchestrate-implementation`'s `new-test` obligation (now Foreman's TDD rule); retain public seams, independent expected values, boundary mocks, and vertical red/green slices without creating another implementation router. |
 
 ## Obra/Superpowers requests
 
@@ -83,7 +83,7 @@ Source pin: `obra/superpowers@b36e0829c6d0140e93cfef2ca599b1b07d4a7797`.
 | --- | --- | --- |
 | `brainstorming` | Merge | Canonical base for `shape-design`; retain spike/bounded/architectural classification, scaled artifacts, approval gate, alternatives, and self-review. |
 | `finish-a-development-branch` | Correct and merge | Upstream name is `finishing-a-development-branch`; landing choice, base confirmation, safe discard, and ownership-aware cleanup move into `merge-worktree`. |
-| `using-git-worktrees` | Correct name and merge fragments | Isolation detection and baseline safeguards move into `orchestrate-implementation`. Manual worktree creation remains subordinate to Pi's managed worktrees. |
+| `using-git-worktrees` | Correct name and merge fragments | Isolation detection and baseline safeguards moved into the retired `orchestrate-implementation` (now Foreman). Manual worktree creation remains subordinate to Pi's managed worktrees. |
 | `writing-plans` | Adapt | `write-implementation-plan`; retain file/responsibility maps, task contracts, test cycles, and self-review with neutral project paths. |
 | `verification-before-completion` | Direct vendor | Canonical, self-contained evidence-before-claim gate. |
 | `triage` | Reject | No `triage` skill exists in the reviewed Obra pin. Matt's tracker-specific triage was inspected but requires repository label/setup conventions not present here. |
@@ -192,7 +192,7 @@ All 503 pinned sources were available and all six vendored hash pairs matched. A
 | `document-to-markdown` | Clarify LiteParse placeholders versus extracted image assets and anydoc's whole-document hosted-OCR boundary; hosted OCR remains prohibited. |
 | `drawio-skill` | Adopt selected geometry/render-verification guidance and cite the standalone source; retain bundled script pins. No new importers, MCP server, or runtime migration. |
 | `archify`, `last30days` | Defer substantial runtime/asset upgrades; no claim that the bundled engines are current. |
-| `domain-modeling`, `grilling`, `shape-design`, `write-implementation-plan`, `orchestrate-implementation`, `prototype-question`, `review-codebase-architecture` | Retain local artifact paths, workflow owners, scoped verification, approval gates, and report-only boundaries. Upstream filename changes, ticket defaults, broader delegation, and implementation authority are not portable updates. |
+| `domain-modeling`, `grilling`, `shape-design`, `write-implementation-plan`, `prototype-question`, `review-codebase-architecture` | Retain local artifact paths, workflow owners, scoped verification, approval gates, and report-only boundaries. Upstream filename changes, ticket defaults, broader delegation, and implementation authority are not portable updates. |
 | `deslop`, `improve-skill`, `verification-before-completion` | Retain selected pstack principles and local guardrails. Do not import its expanded orchestration, mandatory rituals, or autonomy policy. |
 | `handoff`, `excalidraw`, `marimo-pair` | Retain local adaptations: upstream prose/metadata changes do not justify invocation-policy changes; marimo cell-boundary/dataflow guidance is already in the local references. |
 | `agent-md-refactor`, `project-verification`, `workflow-from-chats`, `chrome-cdp`, `marimo-notebook`, `research`, `merge-worktree`, `doc-coauthoring`, `documentation-writer` | Referenced source file content unchanged; no pin bump for unrelated repository commits. |
@@ -217,7 +217,7 @@ Source pin: `cursor/plugins@93b00b89ef425a9c1bac0d0b317dfc49c930ac99`, `pstack/s
 | `shape-design` | `poteto-mode/SKILL.md`, `playbooks/feature.md` |
 | `prototype-question` | `playbooks/prototype.md` |
 | `write-implementation-plan` | `poteto-mode/SKILL.md`, `playbooks/multi-phase-plan.md` |
-| `orchestrate-implementation` | `poteto-mode/SKILL.md`, `playbooks/orchestrate.md`, `playbooks/feature.md` |
+| `orchestrate-implementation` (retired 2026-12-02, replaced by Foreman) | `poteto-mode/SKILL.md`, `playbooks/orchestrate.md`, `playbooks/feature.md`; the adaptation left with the skill, `deslop` keeps its own poteto-mode adaptation |
 | `effective-agent-skills` | `poteto-mode/SKILL.md`, `playbooks/authoring-a-skill.md` |
 | `improve-skill` | `poteto-mode/SKILL.md`, `playbooks/eval.md` |
 
@@ -260,7 +260,7 @@ Compared all 508 existing file relationships with the recorded branch heads acro
 | `drawio-skill` | Selectively synchronized with standalone `Agents365-ai/drawio-skill@053600a8996159f256470dd49ac8d783e5fde588`. Migrated 60 existing relationships to the maintained repository and added the exact vendored `drawio_cli.py` helper. Retained the historical PR-bot reference and corrected its helper-copy requirement. |
 | `grilling`, `research` | Adopted fresh-context child guidance from `mattpocock/skills@4ae2317ddb22b046e26455e4f9c9b3aaaf62212d`; `grilling` also words questions so yes accepts the recommendation. Existing artifact and approval gates remain. |
 | `agent-md-refactor`, `chrome-cdp`, `doc-coauthoring`, `documentation-writer`, `marimo-notebook`, `merge-worktree`, `modern-python`, `project-formal-verification`, `project-verification`, `workflow-from-chats` | Mapped source content is unchanged; no pin bump for unrelated repository movement. |
-| `deslop`, `domain-modeling`, `effective-agent-skills`, `excalidraw`, `handoff`, `humanizer`, `improve-skill`, `marimo-pair`, `orchestrate-implementation`, `prototype-question`, `review-codebase-architecture`, `shape-design`, `systematic-debugging`, `terminal-session-control`, `verification-before-completion`, `write-implementation-plan` | Retained local adaptations and historical relationships. Relevant changes include formatting/wording, glossary filename changes, invocation metadata, fixed models and expanded delegation/PR rituals; these do not supersede catalog workflow ownership or approval gates. Marimo's cell-boundary guidance and secret redaction in debugging are already present. |
+| `deslop`, `domain-modeling`, `effective-agent-skills`, `excalidraw`, `handoff`, `humanizer`, `improve-skill`, `marimo-pair`, `prototype-question`, `review-codebase-architecture`, `shape-design`, `systematic-debugging`, `terminal-session-control`, `verification-before-completion`, `write-implementation-plan` | Retained local adaptations and historical relationships. Relevant changes include formatting/wording, glossary filename changes, invocation metadata, fixed models and expanded delegation/PR rituals; these do not supersede catalog workflow ownership or approval gates. Marimo's cell-boundary guidance and secret redaction in debugging are already present. |
 | `capture-project-vision`, `pi-custom-model` | Current original paths are absent. Retained retrievable historical pins; no unrelated replacement. |
 | `archify`, `last30days` | Runtime upgrades remain open, not synchronized; see below. |
 | `agent-guardrails`, `document-extract`, `document-to-markdown`, `docx`, `land-changes`, `make-release`, `pdf`, `planning-contract`, `pptx`, `second-brain`, `xlsx` | Local owners without imported-file mappings; no upstream package to replace. This pass does not certify every external documentation claim. |

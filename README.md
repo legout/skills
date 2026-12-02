@@ -40,7 +40,7 @@ The whole catalog shares one semantic version in [`VERSION`](VERSION), starting 
 - **Minor:** new skills or backward-compatible capabilities.
 - **Major:** incompatible skill names, invocation contracts, or required workflow changes. While the catalog is `0.x`, use a minor bump for incompatible changes and explain them in the changelog.
 
-This version is independent of `pi-implementation-orchestrator`, upstream pins in `sources.json`, that file's schema version, and any vendored tool versions. Do not synchronize those numbers. Installing from `main` continues to follow current catalog development.
+Catalog versions are independent of upstream pins in `sources.json`, that file's schema version, and any vendored tool versions. Do not synchronize those numbers. Installing from `main` continues to follow current catalog development.
 
 ### Release a catalog version
 
@@ -48,7 +48,7 @@ Use `make-release initial` for the first publication of the prepared `VERSION`; 
 
 1. For the first release, keep `VERSION` at `0.1.0`; later releases bump it according to the policy above.
 2. Move Unreleased notes into `## <version> - <YYYY-MM-DD>` and leave an empty `## Unreleased` above it.
-3. Run `bash tests/skills_test.sh`, `bash tests/orchestrator_handoff_test.sh`, and `git diff --check`, plus any other required repository checks. No npm package or build step is needed for the catalog itself.
+3. Run `bash tests/skills_test.sh` and `git diff --check`, plus any other required repository checks. No npm package or build step is needed for the catalog itself.
 4. Commit the release metadata, push `main`, then create and push an annotated `v<version>` tag at that exact commit. Never move an existing release tag. A GitHub Release can carry the changelog notes under the same approved release plan.
 5. Verify the remote branch and tag resolve to the intended commit before calling the version published.
 
@@ -104,7 +104,6 @@ Until the first tag is published, `0.1.0` remains unreleased. To inspect any pub
 - **`grilling`** — decision-tree stress testing, with optional domain docs.
 - **`make-release`** — semver GitHub and optional PyPI releases.
 - **`merge-worktree`** — worktree integration and cleanup.
-- **`orchestrate-implementation`** — coordinated multi-task implementation.
 - **`planning-contract`** — canonical planning artifact and handoff contract.
 - **`prototype-question`** — disposable code for one design question.
 - **`review-codebase-architecture`** — read-only module and seam review.
@@ -138,7 +137,7 @@ Until the first tag is published, `0.1.0` remains unreleased. To inspect any pub
 review architecture ─┐
 capture vision ──────┼─> shape design <-> domain modeling (glossary / optional ADR)
 grilling ────────────┘          |
-                               ├─ bounded design ───────────────────────> orchestrate -> merge
+                               ├─ bounded design ───────────────────────> foreman -> merge
                                ├─ architectural spec -> thin plan ──────┤
                                └─ architectural spec -> tracker tickets ┘
 
@@ -150,7 +149,7 @@ completion claim   -> verification-before-completion
 
 ADRs explain why; specifications define behavior and acceptance; plans define executable units. Tracker tickets replace—rather than duplicate—the plan when durable coordination is required.
 
-`orchestrate-implementation` runs Pi implementers and reviewers through native `pi-subagents`, herdr-core (`hc`) terminals in separate Herdr-app tabs, older visible `herdr-pane` sessions, or Paseo's Pi provider. It can also use T3's Pi driver for read-only child tasks; T3 delegated mutation is blocked until a supported isolated child-workspace binding exists. Explicit/configured host selection wins, otherwise the verified current host supplies the default. `pi-intercom` is optional Pi-to-Pi messaging, not lifecycle or workspace authority. Supervised execution prepares a reviewed isolated candidate before pausing for target integration; retained committed results are the normal handoff, with verified patch recovery as a fallback. New worker/fix, parent review, and candidate worktrees share the host-resolved `${XDG_STATE_HOME:-$HOME/.local/state}/worktrees/` root, with allocator-supported subdirectories and verified repository identities; the configured allocator must honor it. Existing worktrees stay in place; incompatible host settings need separate owner approval before dispatch. Exact model/thinking resolve per field from run/lane, project, global, then defaults (worker `zai/glm-5.3`/`high`, reviewer `openai-codex/gpt-6.1-sol`/`high`); unsupported roots/pairs block without silent fallback. Host tooling/guidance are separate prerequisites. `merge-worktree` PR mode expects an authenticated `gh` CLI. `make-release` composes with release, changelog, GitHub, commit, and uv tooling when available.
+Multi-task implementation is owned by [Foreman](https://github.com/legout/foreman), a separate repository: GitHub issues become reviewed pull requests through worker sessions on Herdr, Paseo, or BB. It replaced the retired `orchestrate-implementation` skill; `merge-worktree` and `land-changes` still own integration and cleanup for a finished worktree.
 
 ## Provenance
 
@@ -169,11 +168,10 @@ bash scripts/check-skill-sources.sh
 ## Development
 
 ```bash
-for f in tests/skills_test.sh tests/orchestrator_handoff_test.sh scripts/check-skill-sources.sh; do
+for f in tests/skills_test.sh scripts/check-skill-sources.sh; do
   bash -n "$f" || exit 1
 done
 bash tests/skills_test.sh
-bash tests/orchestrator_handoff_test.sh
 # Focused stdlib-only draw.io validator contract.
 python3 tests/drawio_skills_test.py
 # Office real-file checks require uv and LibreOffice; optional output directory keeps previews.

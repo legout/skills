@@ -1,16 +1,16 @@
 ---
 name: land-changes
-description: Land completed work end to end - integrate through merge-worktree, push, close the linked issues with evidence, and clean up run worktrees and environments. Use when asked to land, ship, or finish a branch or candidate, merge and push, close issues, or clean up worktrees after integration.
+description: Land completed work end to end - integrate through merge-worktree, push, close the linked issues with evidence, and clean up run worktrees and environments. Use when asked to land, ship, or finish a branch or worktree, merge and push, close issues, or clean up worktrees after integration.
 compatibility: Requires git and the merge-worktree skill; issue closure and PR mode require an authenticated gh CLI.
 ---
 
 # Land Changes
 
-One approved sequence takes finished work to its target and closes it out: commit any intended residue, integrate, push, close issues, clean up. This skill owns that sequence and its single approval; [`merge-worktree`](../merge-worktree/SKILL.md) owns the integration mechanics and target safety; `make-release` owns versioned releases. An `orchestrate-implementation` candidate handoff is a valid source; accept it under merge-worktree's candidate rules.
+One approved sequence takes finished work to its target and closes it out: commit any intended residue, integrate, push, close issues, clean up. This skill owns that sequence and its single approval; [`merge-worktree`](../merge-worktree/SKILL.md) owns the integration mechanics and target safety; `make-release` owns versioned releases. A finished worker branch or worktree is a valid source; in a Foreman project, issues the Foreman runs are merged and closed by the Foreman itself, not by this skill.
 
 ## Landing plan
 
-Resolve from the request and repository: source (registered worktree/branch or candidate handoff), target branch, integration mode (local or GitHub PR), push scope, issues to close, and cleanup scope — the source worktree, the run's worktrees under `${XDG_STATE_HOME:-$HOME/.local/state}/worktrees/`, and any BB/Orca environments the run used. Then display one exact plan — integration, commits, pushes, each issue with its closing evidence, the cleanup list, and the stop boundary after each step — and require explicit approval before the first mutation. `--dry-run` stops after the plan. Later steps need only the previous step's verified result, never a fresh approval.
+Resolve from the request and repository: source (registered worktree or branch), target branch, integration mode (local or GitHub PR), push scope, issues to close, and cleanup scope — the source worktree, worktrees the run's host created for it, and any BB/Orca environments the run used. Then display one exact plan — integration, commits, pushes, each issue with its closing evidence, the cleanup list, and the stop boundary after each step — and require explicit approval before the first mutation. `--dry-run` stops after the plan. Later steps need only the previous step's verified result, never a fresh approval.
 
 ## Land
 
@@ -27,8 +27,8 @@ Close only issues named in the approved plan, only after the push is verified. C
 Only after the push is verified (and the PR merged in PR mode):
 
 - Remove the source worktree through merge-worktree's cleanup rule.
-- Remove the completed run's remaining worktrees beneath the shared state root — worker/fix, review/reconstruction, and candidate paths — after their result refs are frozen and no consumer needs them (`git worktree remove`, then `git worktree prune`). Delete the run's `refs/heads/orchestrator/<run>/...` refs only when separately approved.
-- Return BB environments and Orca workspaces through their dispatch adapters' documented cleanup routes; do not force-remove resources the host still owns.
+- Remove the run's other worktrees once no consumer needs them (`git worktree remove`, then `git worktree prune`). Delete run-specific branches only when separately approved.
+- Return BB environments and Orca workspaces through their hosts' documented cleanup routes; do not force-remove resources the host still owns.
 - Preserve failed or uncertain work and anything with unknown ownership; report it instead of removing it.
 
 ## Report

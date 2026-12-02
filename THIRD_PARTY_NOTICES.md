@@ -10,7 +10,7 @@
 
 Source: [davidondrej/skills](https://github.com/davidondrej/skills), pinned to [`11dee2e`](https://github.com/davidondrej/skills/tree/11dee2ebc2d045806b686ba0b57746f1e3d7e331).
 
-Vendored or adapted material appears in `handoff`, `effective-agent-skills`, `pi-custom-model`, `capture-project-vision`, `orchestrate-implementation`, and `terminal-session-control`.
+Vendored or adapted material appears in `handoff`, `effective-agent-skills`, `pi-custom-model`, `capture-project-vision`, and `terminal-session-control`.
 
 > MIT License
 >
@@ -66,7 +66,7 @@ Change-coupling analysis and root-cause grouping are adapted in `deslop` and `re
 
 Source: [mattpocock/skills](https://github.com/mattpocock/skills), pinned to [`3cca18b`](https://github.com/mattpocock/skills/tree/3cca18b368ae95cdbdebbff572ccafa662551015).
 
-Vendored or adapted material appears in `agent-md-refactor`, `domain-modeling`, `grilling`, `orchestrate-implementation`, `prototype-question`, `research`, `review-codebase-architecture`, `shape-design`, and `systematic-debugging`. The visual-report material formerly packaged separately is now a reference within `review-codebase-architecture`. The `domain-modeling` context-format and ADR-format references are adapted locally (tracked as `adapted` in `sources.json`) to follow configured context ownership and the project's ADR directory respectively; the upstream pin and license are unchanged.
+Vendored or adapted material appears in `agent-md-refactor`, `domain-modeling`, `grilling`, `prototype-question`, `research`, `review-codebase-architecture`, `shape-design`, and `systematic-debugging`. The visual-report material formerly packaged separately is now a reference within `review-codebase-architecture`. The `domain-modeling` context-format and ADR-format references are adapted locally (tracked as `adapted` in `sources.json`) to follow configured context ownership and the project's ADR directory respectively; the upstream pin and license are unchanged.
 
 > MIT License
 >
@@ -94,7 +94,7 @@ Vendored or adapted material appears in `agent-md-refactor`, `domain-modeling`, 
 
 Source: [obra/superpowers](https://github.com/obra/superpowers), pinned to [`b36e082`](https://github.com/obra/superpowers/tree/b36e0829c6d0140e93cfef2ca599b1b07d4a7797).
 
-Vendored or adapted material appears in `verification-before-completion`, `orchestrate-implementation`, `merge-worktree`, `shape-design`, `write-implementation-plan`, and `systematic-debugging`.
+Vendored or adapted material appears in `verification-before-completion`, `merge-worktree`, `shape-design`, `write-implementation-plan`, and `systematic-debugging`.
 
 > MIT License
 >

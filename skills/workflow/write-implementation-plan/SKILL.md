@@ -11,7 +11,7 @@ Write for an implementer with no conversational context. Specifications own beha
 
 ## Artifact policy
 
-- For one bounded change under one owner, skip a plan file and pass the approved in-chat design directly to `orchestrate-implementation`; the capture-checkpoint outcome still applies proportionately.
+- For one bounded change under one owner, skip a plan file and pass the approved in-chat design directly to its executor: the Foreman (`/factory-job`) in a Foreman project (`.foreman/profile` exists), otherwise the owner's chosen route; the capture-checkpoint outcome still applies proportionately.
 - For architectural or multi-step work, write the smallest plan that exposes dependencies, ownership, integration order, and verification.
 - Split independent subsystems into separate plans instead of producing one huge plan.
 - When a plan file is needed, use the [`planning-contract`](../planning-contract/SKILL.md) filename convention `YYYY-MM-DD-NNNN-slug.md`. Reuse the source specification's exact prefix for its plan; otherwise allocate the next number from the shared sequence across the project's specs and plans directories (`project/specs/` and `project/plans/`; legacy `docs/specs/` and `docs/plans/`).
@@ -37,7 +37,7 @@ A validation unit may cover several tightly related tasks. Reuse required reposi
 
 Security review activates only for untrusted/external input, credentials, auth, or dependency changes, and needs a named asset, realistic attacker, and attack path through actual use. Trusted internal callers and user-owned local files are not hostile by default; services use the real deployment boundary. Stolen-secret, broken-TLS, malicious-admin, and generic-hardening stories are not findings. Untouched boundary: `security: n/a`; missing facts on security work: `unverified` — ask, never invent a threat model. Preserve written safety guarantees.
 
-**Reviews are the exception, not the default.** Spend the evidence budget on claim-matched verification. Empirical journeys, type/schema checks, bounded model or code checks, and deductive proofs support different claims; choose the smallest sufficient method rather than treating them as interchangeable badges. Plan a review only where execution evidence cannot reach: conformance to written conventions or approved criteria, unreviewed high-risk integration effects, or an explicit user/project requirement. Scope each planned review to named criteria; unwritten taste never blocks. At most one parent-authorized fix pass and one delta-only recheck; remaining blockers go to the human, not another round. Do not add evidence ledgers, review sign-offs, or a second lifecycle.
+**Reviews are the exception, not the default.** Spend the evidence budget on claim-matched verification. Empirical journeys, type/schema checks, bounded model or code checks, and deductive proofs support different claims; choose the smallest sufficient method rather than treating them as interchangeable badges. Plan a review only where execution evidence cannot reach: conformance to written conventions or approved criteria, unreviewed high-risk integration effects, or an explicit user/project requirement. Scope each planned review to named criteria; unwritten taste never blocks. At most one parent-authorized fix pass and one delta-only recheck; remaining blockers go to the human, whose answer authorizes the next round or as many as it names. Do not add evidence ledgers, review sign-offs, or a second lifecycle.
 
 ## Preflight
 
@@ -100,4 +100,4 @@ Before handoff:
 6. State residual risks and only the manual checks needed for them.
 7. Record the contract version and the available installed provenance, or `unknown`, for the handoff.
 
-Present the plan for user approval. After approval, hand it to `orchestrate-implementation` with the approved source reference, capture-checkpoint outcome, and contract provenance recorded; do not create a second execution router.
+Present the plan for user approval. After approval, hand it on: in a Foreman project with `/to-issues <plan>`, whose issues carry the approved source reference, capture-checkpoint outcome, and contract provenance; otherwise to the owner's chosen executor with the same records. Do not create a second execution router.
