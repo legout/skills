@@ -424,7 +424,7 @@ def recall_checks() -> dict[str, bool]:
         manual.write_text("---\ntype: observation\n---\n# Manual\n\nmanualtokenxyz\n", encoding="utf-8")
         stale = run("search", "manualtokenxyz")
         checks["search hints at an index older than the Markdown"] = (
-            stale.returncode != 0 and "older than" in stale.stdout and "rg" in stale.stdout)
+            stale.returncode != 0 and "older than" in stale.stdout and "--glob '!**/personal/**'" in stale.stdout)
 
         # Paths printed by search are accepted where a bundle path is expected.
         printed = run("search", "workspace").stdout.splitlines()[0]
@@ -438,7 +438,7 @@ def recall_checks() -> dict[str, bool]:
         (personal / "sub").mkdir(parents=True, exist_ok=True)
         owner_index = "# My own index\n\nOwner text.\n"
         (personal / "index.md").write_text(owner_index, encoding="utf-8")
-        (personal / "diary.md").write_text("# Diary\n\nprivatetoken\n", encoding="utf-8")
+        (personal / "diary.md").write_text("# Diary\n\nprivatetoken [[Owner link]]\n", encoding="utf-8")
         (personal / "sub" / "log.md").write_text("# Training log\n\nlogtoken\n", encoding="utf-8")
         plugin = vault / ".obsidian" / "plugins" / "x"
         plugin.mkdir(parents=True)
@@ -470,9 +470,15 @@ def recall_checks() -> dict[str, bool]:
         bad.unlink()
         # Quoted links inside a capture describe the source, not the wiki.
         assert run("capture", "Paper", "--source", "https://example.org/p", "--body-file", "-",
-                   body="Quoted: see [Appendix](appendix.md).").returncode == 0
+                   body="Quoted: see [Appendix](appendix.md) and [[Main Page]].").returncode == 0
         assert run("index").returncode == 0
-        checks["lint ignores links quoted inside source captures"] = run("lint").returncode == 0
+        checks["lint ignores links quoted inside captures and personal notes"] = run("lint").returncode == 0
+        # A deleted note leaves a broken link only inside a generated index; --fix repairs it fully.
+        gone = next(vault.glob("notes/*/follow-up.md"))
+        gone.unlink()
+        fixed = run("lint", "--fix")
+        checks["lint --fix exits by what remains after the rebuild"] = (
+            fixed.returncode == 0 and "rechecking" in fixed.stdout and run("lint").returncode == 0)
         wikilink_add = run("add", "Wiki", "-b", "See [[Evidence]].")
         wikilink_page = run("page", "concept", "Wiki page", "--body-file", "-", "--related",
                             note.relative_to(vault).as_posix(), body="See [[Evidence]].")

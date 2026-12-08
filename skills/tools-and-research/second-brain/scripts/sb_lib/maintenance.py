@@ -70,7 +70,9 @@ def cmd_lint(vault: Path, fix: bool) -> int:
         personal = p.relative_to(vault).parts[0] == "personal"
         if not meta.get("type") and not personal:
             untyped.append(p.relative_to(vault))
-        unsupported_wikilinks.extend((p, target) for target in WIKILINK_RE.findall(markdown_outside_code(text)))
+        quoted = meta["type"] == "source" or personal  # Captures and owner text keep their own markup.
+        if not quoted:
+            unsupported_wikilinks.extend((p, target) for target in WIKILINK_RE.findall(markdown_outside_code(text)))
         if meta["status"] and meta["status"] not in VALID_STATUS:
             bad_status.append((p, meta["status"]))
         if meta.get("status") == "draft":
@@ -83,8 +85,8 @@ def cmd_lint(vault: Path, fix: bool) -> int:
             bad_dates.append((p, sa))
         if inst and now >= inst:
             stale.append(p.relative_to(vault))
-        if meta["type"] == "source" or personal:
-            continue  # Captured and owner text quote links relative to their own origin.
+        if quoted:
+            continue
         for label, target in md_links(text):
             resolved = resolve_link(vault, p, target).resolve()
             if not resolved.is_relative_to(vault) or not resolved.exists():
@@ -124,7 +126,8 @@ def cmd_lint(vault: Path, fix: bool) -> int:
     if fix and (drifted_indexes or stale_fts):
         print("[sb] --fix: rebuilding generated indexes and FTS; source notes are unchanged")
         cmd_index(vault)
-        drifted_indexes, stale_fts = [], False
+        print("[sb] --fix: rechecking after the rebuild")
+        return cmd_lint(vault, False)  # Generated indexes may have held the broken links.
     # Drafts, deprecations and expiry are states to review, not structural defects.
     defects = (broken or unsupported_wikilinks or untyped or bad_status or bad_dates
                or drifted_indexes or stale_fts)

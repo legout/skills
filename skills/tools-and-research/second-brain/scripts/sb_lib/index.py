@@ -153,7 +153,8 @@ def ranked_rows(con: sqlite3.Connection, query: str, limit: int, show_all: bool,
     ).fetchall()
 
 def grep_hint(vault: Path, query: str) -> str:
-    return f"rg -i {query!r} {vault} --glob '!personal/**'"
+    # rg matches globs against root-prefixed paths, so the exclusion needs a leading **/.
+    return f"rg -i {query!r} {vault} --glob '!**/personal/**'"
 
 def search_error(exc: sqlite3.OperationalError, vault: Path, raw: bool) -> str:
     if "no such table" in str(exc) or "no such column" in str(exc) and not raw:
@@ -233,7 +234,7 @@ def cmd_eval(vault: Path, cases_file: Path) -> int:
         sys.exit("[sb] eval: no cases")
     db = db_path(vault)
     if not db.exists():
-        sys.exit("[sb] eval: no index; run 'sb index' first")
+        sys.exit("[sb] eval: no search index yet; an authorized `index` run creates it")
     ranks = []
     try:
         con = sqlite3.connect(f"file:{urllib.parse.quote(str(db.resolve()))}?mode=ro", uri=True)
