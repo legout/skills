@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import getpass
 import hashlib
 import json
 import os
@@ -55,6 +54,39 @@ def mutable_note(vault: Path, rel: str, *, allow_source: bool = False) -> Path:
         sys.exit(f"[sb] cannot modify protected original: {rel}")
     return target
 
+def read_body(body_file: str) -> str:
+    """Read --body-file ('-' = stdin) as UTF-8 text with its line endings intact."""
+    try:
+        data = sys.stdin.buffer.read() if body_file == "-" else Path(body_file).expanduser().read_bytes()
+        return data.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        sys.exit(f"[sb] cannot read --body-file {body_file}: {exc}")
+
+def create_exclusive(vault: Path, folder: str, title: str, text: str) -> Path:
+    """Write a new dated file without ever replacing one a parallel writer created."""
+    while True:
+        path = dated_path(vault, folder, title, dt.date.today().isoformat())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.open("x", encoding="utf-8", newline="") as stream:
+                stream.write(text)
+            return path
+        except FileExistsError:
+            continue
+
+def evidence_set(text: str) -> tuple[set[str], set[str]]:
+    """Read the related paths and source URIs a CLI-written page records."""
+    related = re.search(r"^## Related\n\n((?:- .*\n?)+)", text, re.M)
+    sources = set(re.findall(r"^\s+- \{ resource: (\"(?:[^\"\\]|\\.)*\")", text, re.M))
+    paths = set(re.findall(r"\]\(([^)]+)\)", related.group(1))) if related else set()
+    uris = set()
+    for uri in sources:
+        try:
+            uris.add(json.loads(uri))
+        except json.JSONDecodeError:
+            uris.add(uri.strip('"'))  # Owner-edited escape; compare the raw text.
+    return paths, uris
+
 def stale_after_field(args: argparse.Namespace) -> str:
     value = (getattr(args, "stale_after", "") or "").strip()
     if value and parse_instant(value) is None:
@@ -63,7 +95,6 @@ def stale_after_field(args: argparse.Namespace) -> str:
 
 def cmd_add(vault: Path, args: argparse.Namespace) -> int:
     vault = vault.resolve()  # Normalize once; target links are resolved paths.
-    ensure_bundle(vault)
     stale_after = stale_after_field(args)
     args.title = args.title.strip()
     args.type = args.type.strip()
@@ -71,9 +102,13 @@ def cmd_add(vault: Path, args: argparse.Namespace) -> int:
         sys.exit("[sb] Title must be nonempty and single-line")
     if not args.type or any(c in args.type for c in "\r\n"):
         sys.exit("[sb] --type must be nonempty and single-line")
+    if args.type in PAGE_FOLDERS:
+        sys.exit(f"[sb] `add -t {args.type}` would write a dated note; "
+                 f"use `page {args.type}` for a maintained {args.type} page")
     if args.status not in VALID_STATUS:
         sys.exit(f"[sb] --status must be one of {VALID_STATUS}")
-    note = dated_path(vault, "notes", args.title, dt.date.today().isoformat())
+    # Placeholder location: links are rendered relative to the day folder the note lands in.
+    note = vault / "notes" / dt.date.today().isoformat() / f"{slugify(args.title)}.md"
     tags = [t.strip() for t in args.tags.split(",") if t.strip()]
     origins = project_origins(args)
     sources = [url.strip() for url in args.source if url.strip()]
@@ -82,10 +117,8 @@ def cmd_add(vault: Path, args: argparse.Namespace) -> int:
     if body_file is not None:
         if raw_body:
             sys.exit("[sb] --body and --body-file cannot be used together")
-        try:
-            raw_body = sys.stdin.read() if body_file == "-" else Path(body_file).expanduser().read_text(encoding="utf-8")
-        except OSError as exc:
-            sys.exit(f"[sb] cannot read --body-file {body_file}: {exc}")
+        raw_body = getattr(args, "body_text", None)
+        raw_body = read_body(body_file) if raw_body is None else raw_body
     try:
         body = format_markdown_body(raw_body, args.title)
     except ValueError as exc:
@@ -110,6 +143,9 @@ def cmd_add(vault: Path, args: argparse.Namespace) -> int:
     predecessor = None
     if args.supersedes:
         target = mutable_note(vault, args.supersedes)
+        if target.relative_to(vault).parts[0] in PAGE_FOLDERS.values():
+            sys.exit(f"[sb] --supersedes takes an atomic note; revise the maintained page with "
+                     f"`page` and --expect-sha256 instead: {args.supersedes}")
         if not re.match(r"^---\s*\n.*?\n---\s*\n?", target.read_text(encoding="utf-8"), re.S):
             sys.exit(f"[sb] --supersedes: concept has no frontmatter: {args.supersedes}")
         predecessor = target
@@ -144,50 +180,52 @@ def cmd_add(vault: Path, args: argparse.Namespace) -> int:
         sys.exit(str(exc))
     if source_links:
         sections.extend(("## Sources", "\n".join(f"- {link}" for link in source_links)))
-    note.parent.mkdir(parents=True, exist_ok=True)
     rendered_sections = "\n\n".join(sections)
-    note.write_text(f"---\n{fm}---\n\n{rendered_sections}\n", encoding="utf-8")
+    note = create_exclusive(vault, "notes", args.title, f"---\n{fm}---\n\n{rendered_sections}\n")
+    write_log(vault, "Note", f"`{note.relative_to(vault).as_posix()}` created")
     if predecessor is not None:
         # Write successfully before deprecation; never leave a predecessor without a successor.
         successor_rel = urllib.parse.quote(
             os.path.relpath(note, predecessor.parent).replace(os.sep, "/"), safe="/-._~",
         )
         deprecate(vault, predecessor, successor_rel, args.title)
-    print(f"[sb] Created concept: {note}")
+    print(f"[sb] created dated note (not a maintained page): {note}")
     return cmd_index(vault)
 
 def cmd_page(vault: Path, args: argparse.Namespace) -> int:
     """Create or explicitly revise one stable-path wiki page; synthesis is the agent's job."""
     vault = vault.resolve()
-    ensure_bundle(vault)
     title = args.title.strip()
     if not title or any(c in title for c in "\r\n"):
         sys.exit("[sb] page title must be a single nonempty line")
     stale_after = stale_after_field(args)
-    page = vault / PAGE_FOLDERS[args.kind] / f"{slugify(title)}.md"
+    folder = vault / PAGE_FOLDERS[args.kind]
+    page = folder / f"{slugify(title)}.md"
     if page.name in RESERVED:
         sys.exit("[sb] page title resolves to a reserved navigation filename; choose another title")
+    if not page.exists() and args.expect_sha256:
+        # A page whose title changed by hand stays addressable by its current hash.
+        page = next((p for p in sorted(folder.glob("*.md")) if p.name not in RESERVED
+                     and hashlib.sha256(p.read_bytes()).hexdigest() == args.expect_sha256), page)
     if page.exists():
         mutable_note(vault, str(page.relative_to(vault)))
     old = page.read_bytes() if page.exists() else None
     digest = hashlib.sha256(old).hexdigest() if old is not None else ""
     if old is None and (args.expect_sha256 or args.reason):
-        sys.exit("[sb] new page does not accept --expect-sha256 or --reason")
-    if old is not None:
-        if not args.expect_sha256 or not args.reason or args.expect_sha256 != digest:
-            sys.exit(f"[sb] page exists; revision requires --expect-sha256 {digest} and --reason")
-        if parse_note(page, vault)["title"] != title:
-            sys.exit("[sb] slug collision: existing page has a different title")
+        sys.exit(f"[sb] no {args.kind} page matches this title or --expect-sha256; "
+                 "a new page takes neither --expect-sha256 nor --reason")
+    if old is not None and (args.expect_sha256 != digest or not args.reason.strip()):
+        sys.exit(f"[sb] page exists; revision requires --expect-sha256 {digest} and a nonblank --reason")
     origins = project_origins(args, _capture_fields(page).get("origin_projects", "") if old is not None else "")
     if not args.source and not args.related:
         sys.exit("[sb] page requires at least one --source or --related evidence path")
     try:
-        raw_body = sys.stdin.read() if args.body_file == "-" else Path(args.body_file).expanduser().read_text(encoding="utf-8")
-        if not raw_body.strip():
-            raise ValueError("page body must not be empty")
-        body = format_markdown_body(raw_body, title)
-    except (OSError, ValueError) as exc:
+        body = format_markdown_body(getattr(args, "body_text", None) or read_body(args.body_file), title)
+    except ValueError as exc:
         sys.exit(f"[sb] page body: {exc}")
+    status = args.status or (parse_note(page, vault)["status"] if old is not None else "draft")
+    if status not in ("draft", "stable"):
+        sys.exit(f"[sb] page is `{status}`; pass --status draft or --status stable to revise it")
     for label, target in md_links(body):
         resolved = resolve_link(vault, page, target).resolve()
         if not resolved.is_relative_to(vault) or not resolved.is_file():
@@ -203,7 +241,16 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
         sources = [source_link(vault, page, source, i) for i, source in enumerate(args.source, 1)]
     except ValueError as exc:
         sys.exit(str(exc))
-    fm = f"type: {json.dumps(args.kind)}\nstatus: {args.status}\n"
+    if old is not None and not args.drop_evidence:
+        old_related, old_sources = evidence_set(old.decode("utf-8", errors="replace"))
+        new_related = {link.split("](", 1)[1].rstrip(")") for link in related}
+        removed = sorted(
+            {urllib.parse.unquote(os.path.normpath(os.path.join(page.parent.relative_to(vault), p)))
+             for p in old_related - new_related} | (old_sources - set(args.source)))
+        if removed:
+            sys.exit("[sb] revision would remove evidence: " + ", ".join(removed)
+                     + "; pass it again, or add --drop-evidence to withdraw it")
+    fm = f"type: {json.dumps(args.kind)}\nstatus: {status}\n"
     fm += f"generated: {{ by: {ACTOR}, at: {now_utc()} }}\n" + stale_after
     if args.tags and args.tags.strip():
         fm += f"tags: {json.dumps([t.strip() for t in args.tags.split(',') if t.strip()], ensure_ascii=False)}\n"
@@ -234,6 +281,11 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
         sections.extend(("## Related", "\n".join(f"- {link}" for link in related)))
     if sources:
         sections.extend(("## Sources", "\n".join(f"- {link}" for link in sources)))
+    if old is not None and parse_note(page, vault)["title"] != title:
+        target = folder / f"{slugify(title)}.md"
+        if target != page:
+            sys.exit(f"[sb] retitling would change the page path from {page.name} to {target.name}; "
+                     "links would break. Keep a title with the same slug, or rename by hand and update links.")
     rendered = f"---\n{fm}---\n\n" + "\n\n".join(sections) + "\n"
     archive: Path | None = None
     if old is not None:
@@ -251,11 +303,9 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
 def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
     """Keep supplied source text as an immutable, repeat-safe Markdown snapshot."""
     vault = vault.resolve()
-    ensure_bundle(vault)
     title = args.title.strip()
     if not title or any(c in title for c in "\r\n"):
         sys.exit("[sb] capture title must be a single nonempty line")
-    capture_day = dt.date.today().isoformat()
     origins = project_origins(args)
     archive_original = getattr(args, "archive_original", False)
     if archive_original and not args.original:
@@ -266,15 +316,17 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
         original = (original if original.is_absolute() else vault / original).resolve()
     if original is not None and not original.is_file():
         sys.exit(f"[sb] capture: original file not found: {original}")
+    body = getattr(args, "body_text", None)
+    body = read_body(args.body_file) if body is None else body
+    if not body.strip():
+        sys.exit("[sb] capture: source text must not be empty")
     try:
-        body = sys.stdin.read() if args.body_file == "-" else Path(args.body_file).expanduser().read_text(encoding="utf-8")
-        if not body.strip():
-            raise ValueError("source text must not be empty")
         original_hash = file_sha256(original) if original is not None else ""
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
         sys.exit(f"[sb] capture: {exc}")
     body_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
     previous = None
+    previous_at: tuple = ()
     archived_copy = (original if archive_original and original is not None
                      and any(original.is_relative_to(vault / folder) for folder in ("_raw", "raw")) else None)
     for path in (vault / "sources").rglob("*.md"):
@@ -286,15 +338,20 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
         if (meta.get("source_uri") != args.source or meta.get("capture_scope") not in ("full", "excerpt")
                 or not re.fullmatch(r"[0-9a-f]{64}", meta.get("content_sha256", ""))):
             continue  # Ignore unrelated and unmarked or malformed captures.
-        if previous is None or path.stat().st_mtime_ns > previous.stat().st_mtime_ns:
-            previous = path
+        # Capture time is immutable; mtime changes when a capture is verified.
+        # Ties within one second fall back to the collision suffix: doc.md < doc-2.md < doc-10.md.
+        stamp = (re.search(r"\bat: *([^ ,}]+)", meta.get("generated", "")) or ["", ""])[1]
+        suffix = re.search(r"-(\d+)$", path.stem)
+        captured_at = (stamp, path.parent.as_posix(), int(suffix.group(1)) if suffix else 1)
+        if previous is None or captured_at > previous_at:
+            previous, previous_at = path, captured_at
         if (meta["content_sha256"] == body_hash and meta["capture_scope"] == args.scope
                 and meta.get("original_sha256", "") == original_hash
                 and set(meta.get("origin_projects", "").split(", ") if meta.get("origin_projects") else []) == set(origins)
                 and (not archive_original or preserved_original(vault, path, meta, original_hash) is not None)):
             print(f"[sb] existing capture: {path}")
             return 0
-    snapshot = dated_path(vault, "sources", title, capture_day)
+    snapshot = dated_path(vault, "sources", title, dt.date.today().isoformat())
     try:
         link = source_link(vault, snapshot, args.source, 1)
     except ValueError as exc:
@@ -329,7 +386,8 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
         sections.extend(("## Previous capture", f"- {markdown_link(snapshot, previous, parse_note(previous, vault)['title'])}"))
     snapshot.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with snapshot.open("x", encoding="utf-8") as output:
+        # newline="" keeps the supplied line endings that content_sha256 covers.
+        with snapshot.open("x", encoding="utf-8", newline="") as output:
             output.write(f"---\n{frontmatter}---\n\n" + "\n\n".join(sections) + "\n")
     except OSError as exc:
         sys.exit(f"[sb] capture: cannot create snapshot: {exc}")
@@ -349,13 +407,11 @@ def cmd_idea(vault: Path, text: str, args: argparse.Namespace) -> int:
     return cmd_add(vault, args)
 
 def cmd_verify(vault: Path, rel: str, by: str) -> int:
-    """OKF §5.2/§5.3: append a verification entry in the human-reviewed trust tier."""
+    """OKF §5.2/§5.3: append a verification entry; the actor kind sets the trust tier."""
     vault = vault.resolve()
-    if not by:
-        by = f"human:{getpass.getuser()}"
     by = by.strip()
-    if not re.fullmatch(r"[\w@./:+-]+", by):
-        sys.exit("[sb] --by may contain only letters, numbers and @./:+-")
+    if not re.fullmatch(r"[a-z]+:[\w@./:+-]+", by):
+        sys.exit("[sb] --by must be <kind>:<id>, e.g. human:alice after a real human review or agent:claude")
     target = mutable_note(vault, rel, allow_source=True)
     text = target.read_text(encoding="utf-8")
     m = re.match(r"^---\s*\n(.*?)\n---\s*\n?", text, re.S)
@@ -367,8 +423,14 @@ def cmd_verify(vault: Path, rel: str, by: str) -> int:
     if vm:
         block = vm.group(0)
         inline = re.fullmatch(r"verified:\s*(\{[^}]*\})\s*", block)
-        new_block = (f"verified:\n  - {inline.group(1)}\n  - {new_entry}" if inline
-                     else block.rstrip() + f"\n  - {new_entry}")
+        flow = re.fullmatch(r"verified:\s*\[(.*)\]\s*", block, re.S)
+        if inline:
+            new_block = f"verified:\n  - {inline.group(1)}\n  - {new_entry}"
+        elif flow:
+            entries = [e.strip() for e in re.findall(r"\{[^}]*\}", flow.group(1))]
+            new_block = "verified:\n" + "".join(f"  - {e}\n" for e in [*entries, new_entry]).rstrip("\n")
+        else:
+            new_block = block.rstrip() + f"\n  - {new_entry}"
         meta = meta.replace(block, new_block, 1)
     else:
         meta = meta.rstrip("\n") + f"\nverified: {new_entry}\n"

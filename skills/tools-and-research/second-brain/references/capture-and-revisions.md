@@ -38,8 +38,8 @@ Leave legacy `raw/` assets where they are. Both archives are excluded from index
 - **Maintained page:** mismatched `--expect-sha256` aborts; previous bytes go to `.history/` and the reason to the log. Owner metadata (`aliases`, `stale_after`, summaries, custom fields) is kept; CLI-owned type/status/generation/source fields are replaced and prior verification is removed.
 - **Source capture:** never revised. Supersession and revision reject captures, and all mutations reject `personal/`, `_raw/`, `raw/` and `.history/` targets. `verify` may still record review on a capture.
 
-Use standard relative Markdown links, not `[[wikilinks]]`. A title change must not create a replacement page or break links.
+Use standard relative Markdown links, not `[[wikilinks]]`. A revision keeps the page's status and its evidence unless you pass `--status` or `--drop-evidence`. A title change keeps the path only when the slug stays the same; `page` refuses a slug-changing retitle instead of creating a replacement page.
 
 ## Status and verification
 
-Uncertain or contested content stays `draft`; promotion to `stable` is an explicit choice. Run `verify <path> --by human:<id>` only after a real human review; it adds `verified` and never changes `status`. Date time-sensitive observations and review them before reuse.
+Uncertain or contested content stays `draft`; promotion to `stable` is an explicit choice. `verify` requires `--by <kind>:<id>`: use `human:<id>` only after a real human review, otherwise `agent:<id>`; it adds `verified` and never changes `status`. Date time-sensitive observations and review them before reuse.

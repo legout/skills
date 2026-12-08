@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -154,7 +155,9 @@ def cmd_search(vault: Path, query: str, limit: int, show_all: bool) -> int:
             inst = parse_instant(stale_after)
             if inst and now >= inst:
                 stale = " [STALE]"
-        trust = "human-verified" if "human:" in verified else "machine-verified" if verified else ""
+        # OKF §5.3: the tier keys off the actor kind, not a substring anywhere in the entry.
+        actors = re.findall(r"by:\s*\"?([a-z]+):", verified)
+        trust = "human-verified" if "human" in actors else "machine-verified" if verified else ""
         meta = " ".join(x for x in (ntype, rel, trust, status if status != "stable" else "", tags) if x)
         print(f"{vault / path}\n    {title}  [{meta}]{stale}\n    …{snip}…")
     if not rows:

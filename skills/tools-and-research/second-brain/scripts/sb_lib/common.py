@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -11,7 +12,6 @@ import re
 import sqlite3
 import sys
 import tempfile
-import textwrap
 import unicodedata
 import urllib.parse
 from pathlib import Path
@@ -41,6 +41,28 @@ LINK_RE = re.compile(
 WIKILINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
 
 EXTERNAL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+
+def is_bundle(vault: Path) -> bool:
+    """An initialized bundle has a root index or schema; nothing else creates one."""
+    return (vault / "index.md").is_file() or (vault / "schema.md").is_file()
+
+@contextlib.contextmanager
+def vault_lock(vault: Path):
+    """Serialize CLI mutations per vault so parallel sessions cannot lose writes."""
+    try:
+        fd = os.open(vault / ".sb.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError as exc:
+        sys.exit(f"[sb] cannot lock bundle {vault}: {exc}")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # Closing releases the lock.
 
 def vault_root() -> Path:
     env = os.environ.get("SECOND_BRAIN_DIR", "").strip()
@@ -72,7 +94,16 @@ def connect(vault: Path, target: Path | None = None) -> sqlite3.Connection:
         sys.exit(f"[sb] FTS5 unavailable ({exc}). Grep fallback: rg -i <term> {vault}")
     return con
 
-FRONTMATTER_FIELD = re.compile(r"""^(\w[\w-]*|"[^"\n]+"|'[^'\n]+'):[ \t]*(.*)$""", re.M)
+FRONTMATTER_FIELD = re.compile(r"""^(\w[\w.-]*|"[^"\n]+"|'[^'\n]+'):[ \t]*(.*)$""", re.M)
+
+def _scalar(raw: str) -> object:
+    """Parse a top-level YAML value as JSON where possible; drop trailing comments."""
+    if raw[:1] in ('"', "["):
+        with contextlib.suppress(json.JSONDecodeError):
+            return json.JSONDecoder().raw_decode(raw)[0]
+    if raw[:1] != "{":
+        raw = re.split(r"\s+#", raw, maxsplit=1)[0].strip()
+    return raw.strip("'\"[]")
 
 def _frontmatter_fields(lines: list[str]) -> dict[str, str]:
     fields: dict[str, str] = {}
@@ -89,10 +120,7 @@ def _frontmatter_fields(lines: list[str]) -> dict[str, str]:
                         break
                     items.append(item.group(1).strip().strip("'\""))
                 raw = json.dumps(items)
-            try:
-                parsed = json.loads(raw)
-            except json.JSONDecodeError:
-                parsed = raw.strip("'\"[]")
+            parsed = _scalar(raw)
             if isinstance(parsed, list):
                 parsed = ", ".join(str(value) for value in parsed)
             fields[key] = str(parsed)
@@ -195,50 +223,18 @@ def resolve_link(vault: Path, src: Path, target: str) -> Path:
     return Path(os.path.normpath(src.parent / target))
 
 def format_markdown_body(text: str, title: str) -> str:
-    """Normalize a Markdown fragment without flattening its block structure."""
+    """Validate an authored Markdown body and store it as written."""
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not text:
-        return (
-            "## Summary\n\nAdd one concise, reusable fact.\n\n"
-            "## Details\n\n- Context:\n- Evidence:\n- Consequence:"
-        )
-
-    lines = text.splitlines()
-    visible, unclosed_fence = _mask_fenced_code(text)
-    has_fence = visible != lines
-    if unclosed_fence:
+    if _mask_fenced_code(text)[1]:
         raise ValueError("unclosed fenced code block")
-
-    if lines and re.match(r"^#\s+", lines[0]):
-        heading = re.sub(r"^#\s+", "", lines[0]).strip()
-        if heading.casefold() != title.casefold():
+    first, _, rest = text.partition("\n")
+    if re.match(r"^#\s+", first):
+        if re.sub(r"^#\s+", "", first).strip().casefold() != title.casefold():
             raise ValueError("body must not start with a different H1; pass the title as the first argument")
-        lines = lines[1:]
-        text = "\n".join(lines).strip()
-
-    # Reflowing a fenced example can change executable code and literal whitespace.
-    if has_fence:
-        return text
-
-    blocks = re.split(r"\n[ \t]*\n+", text)
-    formatted = []
-    block_line = re.compile(
-        r"^(?: {0,3}(?:#{1,6}\s|>\s?|[-+*]\s+|\d+[.)]\s+)"
-        r"|(?:---+|___+|\*\*\*+)\s*$| {4}|\t|\|.*\|$)"
-    )
-    inline_markup = re.compile(r"`|\[[^\]]+\]\(|\*\*|__|~~")
-    for block in blocks:
-        block_lines = [line.rstrip() for line in block.splitlines()]
-        if not any(line.strip() for line in block_lines):
-            continue
-        if any(block_line.match(line) for line in block_lines) or inline_markup.search(block):
-            formatted.append("\n".join(block_lines))
-        else:
-            paragraph = " ".join(line.strip() for line in block_lines)
-            formatted.append(textwrap.fill(
-                paragraph, width=88, break_long_words=False, break_on_hyphens=False,
-            ))
-    return "\n\n".join(formatted)
+        text = rest.strip()
+    if not text:
+        raise ValueError("body must not be empty")
+    return text
 
 INDEX_START = "<!-- sb:index:start -->"
 

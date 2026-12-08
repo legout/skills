@@ -8,6 +8,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -75,6 +76,7 @@ def regression_checks() -> dict[str, bool]:
                 input=body, capture_output=True, text=True,
             )
 
+        assert run("init").returncode == 0
         capture = run("capture", "Evidence", "--source", "https://example.org/evidence",
                       "--body-file", "-", body="uniquesourcetoken")
         source = next((vault / "sources").glob("*/evidence.md"))
@@ -212,6 +214,161 @@ def integrity_checks() -> dict[str, bool]:
                 "rebuilt indexes retrieve inline and block aliases": bool(alias_ok)}
 
 
+def audit_checks() -> dict[str, bool]:
+    """Audit 2026-12: agent-reachable defects, each exercised through the public CLI."""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        vault = root / "vault"
+
+        def run(*args: str, body: str = "", vault_path: Path | None = vault,
+                cwd: Path | None = None) -> subprocess.CompletedProcess:
+            prefix = ["--vault", str(vault_path)] if vault_path is not None else []
+            return subprocess.run([sys.executable, str(CLI_PATH), *prefix, *args],
+                                  input=body, text=True, capture_output=True, cwd=cwd)
+
+        def frontmatter(path: Path) -> str:
+            match = re.match(r"^---\n(.*?)\n---", path.read_text(encoding="utf-8"), re.S)
+            return match.group(1) if match else ""
+
+        checks: dict[str, bool] = {}
+        # Writes never create a bundle; only init does.
+        typo = root / "knowlege"
+        missing_add = run("add", "Typo", "-b", "x", vault_path=typo)
+        missing_index = run("index", vault_path=typo)
+        checks["writes refuse an uninitialized bundle"] = (
+            missing_add.returncode != 0 and missing_index.returncode != 0
+            and "init" in missing_add.stderr and not typo.exists())
+        assert run("init").returncode == 0
+        trailing = subprocess.run([sys.executable, str(CLI_PATH), "add", "Trailing vault", "-b",
+                                   "Flag after the subcommand.", "--vault", str(vault)],
+                                  text=True, capture_output=True)
+        checks["--vault works after the subcommand"] = (
+            trailing.returncode == 0 and any(vault.glob("notes/*/trailing-vault.md")))
+        evidence = run("add", "Evidence", "-b", "A fact.")
+        evidence_rel = next(vault.glob("notes/*/evidence.md")).relative_to(vault).as_posix()
+        other = run("add", "Other evidence", "-b", "Another fact.")
+        other_rel = next(vault.glob("notes/*/other-evidence.md")).relative_to(vault).as_posix()
+        assert evidence.returncode == other.returncode == 0
+
+        # Authored Markdown is stored as written.
+        body = ("a | b\n--- | ---\n1 | 2\n\nLine one  \nLine two\n\nHeading\n=======\n\n"
+                + "word " * 30 + "\n")
+        table = run("add", "Table note", "--body-file", "-", body=body)
+        page_table = run("page", "reference", "Lookup", "--body-file", "-", "--related", evidence_rel,
+                         body="Col A | Col B\n--- | ---\nx | y\n")
+        table_text = next(vault.glob("notes/*/table-note.md")).read_text(encoding="utf-8")
+        checks["authored Markdown is stored verbatim"] = (
+            table.returncode == 0 and page_table.returncode == 0
+            and body.strip() in table_text
+            and "Col A | Col B\n--- | ---\nx | y" in (vault / "references/lookup.md").read_text(encoding="utf-8"))
+        empty_add = run("add", "Empty body")
+        h1_only = run("page", "concept", "Only title", "--body-file", "-", "--related", evidence_rel,
+                      body="# Only title\n")
+        checks["empty bodies are rejected"] = (
+            empty_add.returncode != 0 and h1_only.returncode != 0
+            and not any(vault.glob("notes/*/empty-body.md")) and not (vault / "concepts/only-title.md").exists())
+
+        # Page revisions keep omitted status and report evidence removal.
+        stable = run("page", "concept", "Stable page", "--body-file", "-", "--status", "stable",
+                     "--related", evidence_rel, "--related", other_rel,
+                     "--source", "https://example.org/s", body="A stable claim.")
+        page = vault / "concepts/stable-page.md"
+        kept = run("page", "concept", "Stable page", "--body-file", "-", "--related", evidence_rel,
+                   "--related", other_rel, "--source", "https://example.org/s",
+                   "--expect-sha256", file_sha256(page), "--reason", "Recheck", body="A stable claim.")
+        status_kept = "status: stable" in frontmatter(page)
+        before = page.read_bytes()
+        dropped = run("page", "concept", "Stable page", "--body-file", "-", "--related", evidence_rel,
+                      "--expect-sha256", file_sha256(page), "--reason", "Partial", body="A stable claim.")
+        refused = dropped.returncode != 0 and page.read_bytes() == before and other_rel in dropped.stderr
+        allowed = run("page", "concept", "Stable page", "--body-file", "-", "--related", evidence_rel,
+                      "--drop-evidence", "--expect-sha256", file_sha256(page), "--reason", "Withdrawn",
+                      body="A stable claim.")
+        checks["page revisions keep status and require explicit evidence removal"] = (
+            stable.returncode == kept.returncode == allowed.returncode == 0 and status_kept and refused
+            and other_rel not in page.read_text(encoding="utf-8") and "https://example.org/s" not in page.read_text(encoding="utf-8"))
+
+        # A hand-retitled page stays revisable by path; slug changes are refused, not duplicated.
+        retitled_page = vault / "concepts/retitled.md"
+        assert run("page", "concept", "Retitled", "--body-file", "-", "--related", evidence_rel,
+                   body="Claim.").returncode == 0
+        same_slug = run("page", "concept", "ReTitled", "--body-file", "-", "--related", evidence_rel,
+                        "--expect-sha256", file_sha256(retitled_page), "--reason", "Case", body="Claim.")
+        checks["case-only retitles revise the existing page"] = (
+            same_slug.returncode == 0 and "# ReTitled" in retitled_page.read_text(encoding="utf-8"))
+
+        # Owner metadata keys of any spelling survive a revision.
+        meta_page = vault / "concepts/meta.md"
+        assert run("page", "concept", "Meta", "--body-file", "-", "--related", evidence_rel,
+                   body="Claim.").returncode == 0
+        meta_page.write_text(meta_page.read_text(encoding="utf-8").replace(
+            "status: draft\n", "status: draft\nowner.note: keep me\n", 1), encoding="utf-8")
+        meta_rev = run("page", "concept", "Meta", "--body-file", "-", "--related", evidence_rel,
+                       "--expect-sha256", file_sha256(meta_page), "--reason", "Owner key", body="Claim.")
+        checks["owner keys survive page revisions"] = (
+            meta_rev.returncode == 0 and "owner.note: keep me" in meta_page.read_text(encoding="utf-8"))
+
+        # Supersession is for atomic notes; maintained pages are revised with page.
+        guarded = page.read_bytes()
+        supersede_page = run("add", "Replacement", "-b", "New.", "--supersedes",
+                             page.relative_to(vault).as_posix())
+        checks["supersession rejects maintained pages"] = (
+            supersede_page.returncode != 0 and page.read_bytes() == guarded and "page" in supersede_page.stderr)
+
+        # Verification needs an explicit actor; the trust tier keys off the actor kind.
+        missing_by = run("verify", evidence_rel)
+        agent_by = run("verify", other_rel, "--by", "agent:nothuman:claude")
+        agent_search = run("search", "Another")
+        checks["verification needs an explicit actor and an exact human prefix"] = (
+            missing_by.returncode != 0 and "verified" not in frontmatter(vault / evidence_rel)
+            and agent_by.returncode == 0 and "human-verified" not in agent_search.stdout
+            and "machine-verified" in agent_search.stdout)
+
+        # Lifecycle values are parsed, not substring-matched.
+        commented = vault / "notes/commented.md"
+        commented.write_text("---\ntype: decision\nstatus: deprecated # owner replaced it\n---\n"
+                             "# Old API\n\nobsoletetoken\n", encoding="utf-8")
+        assert run("index").returncode == 0
+        hidden = run("search", "obsoletetoken")
+        checks["YAML comments do not change lifecycle values"] = (
+            hidden.returncode != 0 and "deprecated entries hidden" in hidden.stdout)
+
+        # Same-title notes from parallel sessions all survive.
+        procs = [subprocess.Popen([sys.executable, str(CLI_PATH), "--vault", str(vault), "add", "Same title",
+                                   "-b", f"Parallel body {i}."], stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL) for i in range(12)]
+        codes = [proc.wait() for proc in procs]
+        checks["parallel same-title notes are all kept"] = (
+            codes == [0] * 12 and len(list(vault.glob("notes/*/same-title*.md"))) == 12)
+
+        # Capture identity hashes the supplied bytes, line endings included.
+        (root / "crlf.md").write_bytes(b"a\r\nb\r\n")
+        (root / "lf.md").write_bytes(b"a\nb\n")
+        crlf = run("capture", "Endings", "--source", "https://example.org/endings",
+                   "--body-file", str(root / "crlf.md"))
+        lf = run("capture", "Endings", "--source", "https://example.org/endings",
+                 "--body-file", str(root / "lf.md"))
+        checks["capture identity keeps line endings"] = (
+            crlf.returncode == lf.returncode == 0 and "existing capture" not in lf.stdout
+            and len(list(vault.glob("sources/*/endings*.md"))) == 2)
+
+        # The predecessor is the latest capture, even after an older one was verified.
+        for text in ("v1", "v2"):
+            assert run("capture", "Doc", "--source", "https://example.org/doc", "--body-file", "-",
+                       body=text).returncode == 0
+        first_doc = next(vault.glob("sources/*/doc.md")).relative_to(vault).as_posix()
+        assert run("verify", first_doc, "--by", "human:test").returncode == 0
+        assert run("capture", "Doc", "--source", "https://example.org/doc", "--body-file", "-",
+                   body="v3").returncode == 0
+        third = next(vault.glob("sources/*/doc-3.md")).read_text(encoding="utf-8")
+        checks["previous capture follows capture order, not mtime"] = "(doc-2.md)" in third
+
+        # Dated notes are logged like every other write.
+        checks["add and idea are logged"] = "`notes/" in (vault / "log.md").read_text(encoding="utf-8") and all(
+            name in (vault / "log.md").read_text(encoding="utf-8") for name in ("evidence.md", "table-note.md"))
+        return checks
+
+
 def cmd_selftest() -> int:
     with tempfile.TemporaryDirectory() as td:
         vault = Path(td) / "vault"
@@ -285,6 +442,8 @@ def cmd_selftest() -> int:
             capture_output=True, text=True,
         )
         idea_vault = Path(td) / "idea-vault"
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_init(idea_vault)
         idea_link_proc = subprocess.run(
             [sys.executable, str(CLI_PATH), "--vault", str(idea_vault),
              "idea", "Capture [draft link](later.md)"],
@@ -292,7 +451,7 @@ def cmd_selftest() -> int:
         )
         bad_source_proc = subprocess.run(
             [sys.executable, str(CLI_PATH), "--vault", str(vault),
-             "add", "Missing Local Source", "--source", "file://personal/missing.md"],
+             "add", "Missing Local Source", "--source", "file://personal/missing.md", "-b", "Claim."],
             capture_output=True, text=True,
         )
         graph_vault = Path(td) / "graph-vault"
@@ -687,6 +846,8 @@ def cmd_selftest() -> int:
         reserved_notes_preserved = []
         for title in ("Index", "Log", "Schema"):
             reserved_vault = Path(td) / f"reserved-{title.lower()}"
+            with contextlib.redirect_stdout(io.StringIO()):
+                cmd_init(reserved_vault)
             add_note_fixture(reserved_vault, title, "Preserve this captured content.")
             reserved_note = reserved_vault / "notes" / dt.date.today().isoformat() / f"{title.lower()}-2.md"
             before = reserved_note.read_bytes() if reserved_note.exists() else b""
@@ -700,6 +861,8 @@ def cmd_selftest() -> int:
                 and rc_reserved_search == 0 and str(reserved_note) in reserved_search.getvalue())
         date_only = parse_instant("2000-01-01")
         local_vault = Path(td) / "local-original-vault"
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_init(local_vault)
         local_document = Path(td) / "existing-document.txt"
         local_document.write_bytes(b"Existing local version one.")
         local_original_hash = file_sha256(local_document)
@@ -947,7 +1110,7 @@ def cmd_selftest() -> int:
             "verification recorded": rc2v == 0 and "human:test" in final_note.read_text(encoding="utf-8") and "verified:" in final_note.read_text(encoding="utf-8"),
             "verification preserves block mappings": rc2vb == 0 and "human:old" in block_note.read_text(encoding="utf-8") and "human:new" in block_note.read_text(encoding="utf-8"),
             "custom type supported": rc_t == 0 and parse_note(custom_type, vault)["type"] == "code-graph",
-            "plain body is wrapped": rc_format == 0 and max(map(len, formatted_body.splitlines())) <= 88,
+            "plain body is stored as written": rc_format == 0 and formatted_body.endswith(long_body.strip()),
             "body-file preserves Markdown": body_file_proc.returncode == 0 and body_file_note is not None
                 and "## Context" in body_file_note.read_text(encoding="utf-8")
                 and "- first item\n- second item" in body_file_note.read_text(encoding="utf-8")
@@ -1026,6 +1189,7 @@ def cmd_selftest() -> int:
         }
         checks.update(regression_checks())
         checks.update(integrity_checks())
+        checks.update(audit_checks())
         checks["tied search ranks retain Path ordering"] = index_order_check()
         failed = [k for k, v in checks.items() if not v]
         if failed:

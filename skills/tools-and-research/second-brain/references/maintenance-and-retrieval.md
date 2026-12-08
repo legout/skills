@@ -6,7 +6,7 @@
 uv run <skill-dir>/scripts/sb.py --vault knowledge init
 ```
 
-`init` creates missing folders, `schema.md` and indexes and prints a project AGENTS.md hook. It never rewrites an existing schema or migrates documents.
+`init` creates missing folders, `schema.md` and indexes and prints a project AGENTS.md hook. It never rewrites an existing schema or migrates documents. Every other command refuses a path that is not an initialized bundle.
 
 `index.md` is navigation, `log.md` the change log, `.history/` prior page bytes. Search also indexes frontmatter `aliases`; an older database needs one authorized `index` rebuild to pick them up (`lint` reports the drift). Search and `eval` never rebuild implicitly.
 

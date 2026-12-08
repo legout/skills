@@ -30,7 +30,7 @@ Usage:
                        [--expect-sha256 HASH --reason TEXT]  create/revise a canonical wiki page
   sb [--vault PATH] capture "Title" --source URL --body-file FILE [--original FILE]
                              [--archive-original] [--scope full|excerpt]
-  sb [--vault PATH] verify PATH [--by ACTOR]   record OKF verification (default human:$USER)
+  sb [--vault PATH] verify PATH --by KIND:ID   record OKF verification (human:<id> only after human review)
   sb [--vault PATH] idea "Text"       quick-capture as draft insight
   sb [--vault PATH] lint [--fix]      links, index/FTS drift + OKF/health report
   sb [--vault PATH] orphans           concepts without semantic Markdown inbound links
@@ -53,6 +53,8 @@ from sb_lib.common import (
     VALID_RELEVANCE,
     VALID_STATUS,
     VALID_TYPES,
+    is_bundle,
+    vault_lock,
     vault_root,
 )
 from sb_lib.index import (
@@ -61,6 +63,7 @@ from sb_lib.index import (
     cmd_search,
 )
 from sb_lib.write import (
+    read_body,
     cmd_add,
     cmd_capture,
     cmd_idea,
@@ -78,10 +81,19 @@ from sb_lib.maintenance import (
 from sb_lib.selftest import cmd_selftest
 
 
+WRITERS = {"init", "index", "rebuild", "add", "idea", "page", "capture", "verify", "codegraph"}
+
+
 def main() -> int:
+    vault_help = "Bundle path (default: $SECOND_BRAIN_DIR or ~/second-brain)"
     ap = argparse.ArgumentParser(prog="sb", description="second-brain CLI (OKF v0.2 + sqlite FTS5)")
-    ap.add_argument("--vault", help="Bundle path (default: $SECOND_BRAIN_DIR or ~/second-brain)")
+    ap.add_argument("--vault", help=vault_help)
+    # Accept --vault after the subcommand too; SUPPRESS keeps a top-level value.
+    vault_flag = argparse.ArgumentParser(add_help=False)
+    vault_flag.add_argument("--vault", default=argparse.SUPPRESS, help=vault_help)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    add_parser = sub.add_parser
+    sub.add_parser = lambda *a, **kw: add_parser(*a, parents=[vault_flag], **kw)
     sub.add_parser("init", help="create an OKF bundle and print the AGENTS.md hook")
     sub.add_parser("index", help="rebuild Markdown directory indexes and the FTS5 index")
     sub.add_parser("rebuild", help="alias for index (complete rebuild)")
@@ -94,7 +106,8 @@ def main() -> int:
     ap_add = sub.add_parser("add", help="create a dated OKF note with sources and links")
     ap_add.add_argument("title")
     ap_add.add_argument("-t", "--type", default="observation",
-                        help=f"free-form OKF type (OKF §4.1); common: {', '.join(VALID_TYPES)}")
+                        help=f"free-form OKF type (OKF §4.1); common: {', '.join(VALID_TYPES)}; "
+                             "page kinds are rejected (use `page`)")
     ap_add.add_argument("-g", "--tags", default="")
     ap_add.add_argument("-r", "--relevance", default="medium", choices=VALID_RELEVANCE)
     body_input = ap_add.add_mutually_exclusive_group()
@@ -112,9 +125,13 @@ def main() -> int:
     ap_page.add_argument("--source", action="append", default=[], help="source URL or file:// path (repeatable)")
     ap_page.add_argument("--related", action="append", default=[], help="bundle-relative evidence/related note (repeatable)")
     ap_page.add_argument("--tags", help="replace tags; omit to retain existing tags, or pass '' to clear")
-    ap_page.add_argument("--status", choices=("draft", "stable"), default="draft")
-    ap_page.add_argument("--expect-sha256", default="", help="required to revise an existing page")
+    ap_page.add_argument("--status", choices=("draft", "stable"),
+                         help="default: draft for a new page; a revision keeps the current status")
+    ap_page.add_argument("--expect-sha256", default="",
+                         help="current page hash; required to revise, and finds a page whose title changed")
     ap_page.add_argument("--reason", default="", help="required change reason for revisions")
+    ap_page.add_argument("--drop-evidence", action="store_true",
+                         help="allow a revision to remove previous --related/--source evidence")
     ap_capture = sub.add_parser("capture", help="repeat-safe source snapshot; never overwrite older captures")
     ap_capture.add_argument("title")
     ap_capture.add_argument("--source", required=True, help="original URL or existing file:// path")
@@ -129,7 +146,8 @@ def main() -> int:
     ap_idea.add_argument("-g", "--tags", default="")
     ap_v = sub.add_parser("verify", help="record verification (OKF §5.2/§5.3 trust tier)")
     ap_v.add_argument("path", help="bundle-relative concept path")
-    ap_v.add_argument("--by", default="", help="actor (default human:$USER, e.g. human:vse)")
+    ap_v.add_argument("--by", required=True,
+                      help="reviewer actor: human:<id> only after a real human review, else agent:<id>")
     ap_lint = sub.add_parser("lint", help="broken links and OKF/health report")
     ap_lint.add_argument("--fix", action="store_true", help="rebuild generated indexes and FTS only")
     sub.add_parser("orphans", help="concepts without inbound links")
@@ -150,7 +168,10 @@ def main() -> int:
     if args.cmd == "selftest":
         return cmd_selftest()
     vault = Path(args.vault).expanduser() if args.vault else vault_root()
-    return {
+    if args.cmd != "init" and not is_bundle(vault):
+        sys.exit(f"[sb] no second-brain bundle at {vault}; check --vault and the working directory, "
+                 f"or create it once with: sb.py --vault {vault} init")
+    handler = {
         "init": lambda: cmd_init(vault),
         "index": lambda: cmd_index(vault),
         "rebuild": lambda: cmd_index(vault),
@@ -166,7 +187,15 @@ def main() -> int:
         "dedup": lambda: cmd_dedup(vault, args.threshold),
         "codegraph": lambda: cmd_codegraph(vault, Path(args.root).expanduser()),
         "stats": lambda: cmd_stats(vault),
-    }[args.cmd]()
+    }[args.cmd]
+    if getattr(args, "body_file", None) is not None:
+        # Read input before taking the lock so a slow stdin cannot block other sessions.
+        args.body_text = read_body(args.body_file)
+    if args.cmd in WRITERS or args.cmd == "lint" and args.fix:
+        vault.mkdir(parents=True, exist_ok=True)
+        with vault_lock(vault):
+            return handler()
+    return handler()
 
 
 if __name__ == "__main__":
