@@ -28,6 +28,10 @@ from .common import (
     file_sha256,
     format_markdown_body,
     markdown_link,
+    WIKILINK_RE,
+    bundle_path,
+    strip_flow_comment,
+    markdown_outside_code,
     md_links,
     now_utc,
     parse_instant,
@@ -44,15 +48,24 @@ from .index import (
 )
 
 def mutable_note(vault: Path, rel: str, *, allow_source: bool = False) -> Path:
-    target = (vault / rel).resolve()
+    target = bundle_path(vault, rel)
     if (not target.is_relative_to(vault) or not target.is_file()
             or target.name in RESERVED or target.suffix.lower() != ".md"):
         sys.exit(f"[sb] not a regular Markdown concept in the bundle: {rel}")
-    folder = target.relative_to(vault).parts[0]
+    folder = top_folder(vault, target)
     if (folder in ("personal", "_raw", "raw", ".history")
             or not allow_source and (folder == "sources" or _capture_fields(target).get("type") == "source")):
         sys.exit(f"[sb] cannot modify protected original: {rel}")
     return target
+
+def top_folder(vault: Path, target: Path) -> str:
+    # Case-insensitive file systems (APFS, NTFS) accept CONCEPTS/x.md for concepts/x.md.
+    return target.relative_to(vault).parts[0].casefold()
+
+def reject_wikilinks(body: str) -> None:
+    found = WIKILINK_RE.findall(markdown_outside_code(body))
+    if found:
+        sys.exit(f"[sb] use standard Markdown links [text](path.md), not wikilinks: [[{found[0]}]]")
 
 def read_body(body_file: str) -> str:
     """Read --body-file ('-' = stdin) as UTF-8 text with its line endings intact."""
@@ -75,10 +88,16 @@ def create_exclusive(vault: Path, folder: str, title: str, text: str) -> Path:
             continue
 
 def evidence_set(text: str) -> tuple[set[str], set[str]]:
-    """Read the related paths and source URIs a CLI-written page records."""
-    related = re.search(r"^## Related\n\n((?:- .*\n?)+)", text, re.M)
-    sources = set(re.findall(r"^\s+- \{ resource: (\"(?:[^\"\\]|\\.)*\")", text, re.M))
-    paths = set(re.findall(r"\]\(([^)]+)\)", related.group(1))) if related else set()
+    """Read the related paths and source URIs a CLI-written page records.
+
+    The CLI appends `## Related` and `## Sources` last, so only the final Related
+    list counts; source URIs come from the frontmatter, never from the body.
+    """
+    header = re.match(r"^---\s*\n(.*?)\n---", text, re.S)
+    lists = re.findall(r"^## Related\n\n((?:- .*\n?)+)", text, re.M)
+    sources = set(re.findall(r"^\s+- \{ resource: (\"(?:[^\"\\]|\\.)*\")",
+                             header.group(1) if header else "", re.M))
+    paths = set(re.findall(r"\]\(([^)]+)\)", lists[-1])) if lists else set()
     uris = set()
     for uri in sources:
         try:
@@ -123,6 +142,7 @@ def cmd_add(vault: Path, args: argparse.Namespace) -> int:
         body = format_markdown_body(raw_body, args.title)
     except ValueError as exc:
         sys.exit(f"[sb] invalid Markdown body: {exc}")
+    reject_wikilinks(body)
     if args.status != "draft":
         for label, target in md_links(body):
             resolved = resolve_link(vault, note, target).resolve()
@@ -132,7 +152,7 @@ def cmd_add(vault: Path, args: argparse.Namespace) -> int:
     related: list[tuple[Path, str]] = []
     seen_related: set[Path] = set()
     for raw_path in getattr(args, "related", []) or []:
-        target = (vault / raw_path).resolve()
+        target = bundle_path(vault, raw_path)
         if (not target.is_relative_to(vault) or not target.is_file()
                 or target.name in RESERVED or target.suffix.lower() != ".md"):
             sys.exit(f"[sb] --related must point to a Markdown note inside the bundle: {raw_path}")
@@ -143,7 +163,7 @@ def cmd_add(vault: Path, args: argparse.Namespace) -> int:
     predecessor = None
     if args.supersedes:
         target = mutable_note(vault, args.supersedes)
-        if target.relative_to(vault).parts[0] in PAGE_FOLDERS.values():
+        if top_folder(vault, target) in PAGE_FOLDERS.values():
             sys.exit(f"[sb] --supersedes takes an atomic note; revise the maintained page with "
                      f"`page` and --expect-sha256 instead: {args.supersedes}")
         if not re.match(r"^---\s*\n.*?\n---\s*\n?", target.read_text(encoding="utf-8"), re.S):
@@ -217,22 +237,24 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
     if old is not None and (args.expect_sha256 != digest or not args.reason.strip()):
         sys.exit(f"[sb] page exists; revision requires --expect-sha256 {digest} and a nonblank --reason")
     origins = project_origins(args, _capture_fields(page).get("origin_projects", "") if old is not None else "")
-    if not args.source and not args.related:
+    if old is None and not args.source and not args.related:
         sys.exit("[sb] page requires at least one --source or --related evidence path")
+    body_text = getattr(args, "body_text", None)
     try:
-        body = format_markdown_body(getattr(args, "body_text", None) or read_body(args.body_file), title)
+        body = format_markdown_body(read_body(args.body_file) if body_text is None else body_text, title)
     except ValueError as exc:
         sys.exit(f"[sb] page body: {exc}")
     status = args.status or (parse_note(page, vault)["status"] if old is not None else "draft")
     if status not in ("draft", "stable"):
         sys.exit(f"[sb] page is `{status}`; pass --status draft or --status stable to revise it")
+    reject_wikilinks(body)
     for label, target in md_links(body):
         resolved = resolve_link(vault, page, target).resolve()
         if not resolved.is_relative_to(vault) or not resolved.is_file():
             sys.exit(f"[sb] page link target not found: [{label}]({target})")
     related: list[str] = []
     for rel in dict.fromkeys(args.related):
-        target = (vault / rel).resolve()
+        target = bundle_path(vault, rel)
         if (not target.is_relative_to(vault) or not target.is_file()
                 or target.name in RESERVED or target == page or target.suffix != ".md"):
             sys.exit(f"[sb] page related target must be a different Markdown file in the bundle: {rel}")
@@ -250,6 +272,8 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
         if removed:
             sys.exit("[sb] revision would remove evidence: " + ", ".join(removed)
                      + "; pass it again, or add --drop-evidence to withdraw it")
+    if not args.source and not args.related:
+        sys.exit("[sb] page requires at least one --source or --related evidence path")
     fm = f"type: {json.dumps(args.kind)}\nstatus: {status}\n"
     fm += f"generated: {{ by: {ACTOR}, at: {now_utc()} }}\n" + stale_after
     if args.tags and args.tags.strip():
@@ -287,11 +311,25 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
             sys.exit(f"[sb] retitling would change the page path from {page.name} to {target.name}; "
                      "links would break. Keep a title with the same slug, or rename by hand and update links.")
     rendered = f"---\n{fm}---\n\n" + "\n\n".join(sections) + "\n"
+    # Compare without the generation stamp, so the outcome never depends on the clock second.
+    def unstamped(text: str) -> str:
+        return re.sub(r"^generated:.*$", "", text, count=1, flags=re.M)
+    if old is not None and unstamped(rendered) == unstamped(old.decode("utf-8", errors="replace")):
+        sys.exit("[sb] revision changes nothing; the page is unchanged")
     archive: Path | None = None
     if old is not None:
-        archive = vault / ".history" / page.parent.name / page.stem / f"{now_utc().replace(':', '')}-{digest[:12]}.txt"
-        archive.parent.mkdir(parents=True, exist_ok=True)
-        archive.write_bytes(old)
+        stem = vault / ".history" / page.parent.name / page.stem / f"{now_utc().replace(':', '')}-{digest[:12]}"
+        stem.parent.mkdir(parents=True, exist_ok=True)
+        archive = stem.with_name(stem.name + ".txt")
+        suffix = 2
+        while True:  # Never replace an archive another revision wrote in the same second.
+            try:
+                with archive.open("xb") as stream:
+                    stream.write(old)
+                break
+            except FileExistsError:
+                archive = stem.with_name(f"{stem.name}-{suffix}.txt")
+                suffix += 1
     atomic_write_text(page, rendered)
     if archive is not None:
         write_log(vault, "Wiki revision", f"`{page.relative_to(vault)}`: {args.reason} — prior `{archive.relative_to(vault)}` (SHA-256 {digest})")
@@ -341,8 +379,11 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
         # Capture time is immutable; mtime changes when a capture is verified.
         # Ties within one second fall back to the collision suffix: doc.md < doc-2.md < doc-10.md.
         stamp = (re.search(r"\bat: *([^ ,}]+)", meta.get("generated", "")) or ["", ""])[1]
-        suffix = re.search(r"-(\d+)$", path.stem)
-        captured_at = (stamp, path.parent.as_posix(), int(suffix.group(1)) if suffix else 1)
+        number = 1
+        suffix = re.fullmatch(r"(.+)-(\d+)", path.stem)
+        if suffix is not None and (path.parent / f"{suffix.group(1)}.md").exists():
+            number = int(suffix.group(2))  # A collision suffix only when the base file exists.
+        captured_at = (stamp, path.parent.as_posix(), number)
         if previous is None or captured_at > previous_at:
             previous, previous_at = path, captured_at
         if (meta["content_sha256"] == body_hash and meta["capture_scope"] == args.scope
@@ -410,10 +451,12 @@ def cmd_verify(vault: Path, rel: str, by: str) -> int:
     """OKF §5.2/§5.3: append a verification entry; the actor kind sets the trust tier."""
     vault = vault.resolve()
     by = by.strip()
-    if not re.fullmatch(r"[a-z]+:[\w@./:+-]+", by):
+    if not re.fullmatch(r"[a-z]+:[\w@./+-]+", by):
         sys.exit("[sb] --by must be <kind>:<id>, e.g. human:alice after a real human review or agent:claude")
     target = mutable_note(vault, rel, allow_source=True)
-    text = target.read_text(encoding="utf-8")
+    # newline="" keeps a capture's CRLF body byte-identical to its content_sha256.
+    with target.open(encoding="utf-8", newline="") as stream:
+        text = stream.read()
     m = re.match(r"^---\s*\n(.*?)\n---\s*\n?", text, re.S)
     if not m:
         sys.exit(f"[sb] verify: missing frontmatter: {rel}")
@@ -422,8 +465,9 @@ def cmd_verify(vault: Path, rel: str, by: str) -> int:
     vm = re.search(r"^verified:[^\n]*(?:\n[ \t]+[^\n]*)*", meta, re.M)
     if vm:
         block = vm.group(0)
-        inline = re.fullmatch(r"verified:\s*(\{[^}]*\})\s*", block)
-        flow = re.fullmatch(r"verified:\s*\[(.*)\]\s*", block, re.S)
+        value = strip_flow_comment(block)
+        inline = re.fullmatch(r"verified:\s*(\{[^}]*\})\s*", value)
+        flow = re.fullmatch(r"verified:\s*\[(.*)\]\s*", value, re.S)
         if inline:
             new_block = f"verified:\n  - {inline.group(1)}\n  - {new_entry}"
         elif flow:
@@ -434,7 +478,8 @@ def cmd_verify(vault: Path, rel: str, by: str) -> int:
         meta = meta.replace(block, new_block, 1)
     else:
         meta = meta.rstrip("\n") + f"\nverified: {new_entry}\n"
-    target.write_text(f"---\n{meta}\n---\n" + text[m.end():], encoding="utf-8")
+    with target.open("w", encoding="utf-8", newline="") as stream:
+        stream.write(f"---\n{meta}\n---\n" + text[m.end():])
     write_log(vault, "Update", f"verified `{target.relative_to(vault)}` by {by} — {now_utc()}")
     print(f"[sb] verified: {rel} (by {by})")
     return cmd_index(vault)

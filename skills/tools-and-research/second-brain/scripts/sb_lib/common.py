@@ -94,16 +94,27 @@ def connect(vault: Path, target: Path | None = None) -> sqlite3.Connection:
         sys.exit(f"[sb] FTS5 unavailable ({exc}). Grep fallback: rg -i <term> {vault}")
     return con
 
-FRONTMATTER_FIELD = re.compile(r"""^(\w[\w.-]*|"[^"\n]+"|'[^'\n]+'):[ \t]*(.*)$""", re.M)
+FRONTMATTER_FIELD = re.compile(r"""^(\w[\w .-]*?|"[^"\n]+"|'[^'\n]+'):(?:[ \t]+(.*)|)$""", re.M)
 
 def _scalar(raw: str) -> object:
     """Parse a top-level YAML value as JSON where possible; drop trailing comments."""
     if raw[:1] in ('"', "["):
         with contextlib.suppress(json.JSONDecodeError):
             return json.JSONDecoder().raw_decode(raw)[0]
-    if raw[:1] != "{":
+    if raw[:1] in ("{", "["):
+        raw = strip_flow_comment(raw)
+    else:
         raw = re.split(r"\s+#", raw, maxsplit=1)[0].strip()
     return raw.strip("'\"[]")
+
+def strip_flow_comment(raw: str) -> str:
+    """Drop a trailing `# comment` after a flow map or list."""
+    return re.sub(r"([}\]])\s+#[^\n]*$", r"\1", raw.rstrip())
+
+def actor_kinds(verified: str) -> list[str]:
+    """Kinds (human, agent, process, ...) of each `by:` actor in a verified field."""
+    actors = re.findall(r"(?<![\w:])by:\s*[\"']?([^\"',}\s#]+)", verified)
+    return [actor.split(":", 1)[0] for actor in actors if ":" in actor]
 
 def _frontmatter_fields(lines: list[str]) -> dict[str, str]:
     fields: dict[str, str] = {}
@@ -111,7 +122,7 @@ def _frontmatter_fields(lines: list[str]) -> dict[str, str]:
         km = FRONTMATTER_FIELD.match(line)
         if km:
             key = km.group(1).strip("'\"")
-            raw = km.group(2).strip()
+            raw = (km.group(2) or "").strip()
             if key in ("origin_projects", "aliases", "tags") and not raw:
                 items = []
                 for entry in lines[index + 1:]:
@@ -173,15 +184,30 @@ def _verified_field(fields: dict[str, str], meta: str) -> str:
             verified = vm.group(1)
     return verified
 
+def is_personal(vault: Path, path: Path) -> bool:
+    return path.relative_to(vault).parts[:1] == ("personal",)
+
 def note_files(vault: Path) -> list[Path]:
-    # Current and legacy original archives stay intact and outside knowledge indexes.
+    # Archives, history and editor/config dot-directories stay outside knowledge indexes.
     files = []
     for directory, dirs, names in os.walk(vault):
-        if Path(directory) == vault:
-            dirs[:] = [name for name in dirs if name not in ("_raw", "raw", ".history")]
-        files.extend(Path(directory) / name for name in names
-                     if name.endswith(".md") and name not in RESERVED)
+        here = Path(directory)
+        dirs[:] = [name for name in dirs if not name.startswith(".")
+                   and not (here == vault and name in ("_raw", "raw"))]
+        # Owner files in personal/ may be called log.md; only index.md is navigation there.
+        reserved = ({"index.md"} if is_personal(vault, here)
+                    else {"index.md", "log.md"} | ({"schema.md"} if here == vault else set()))
+        files.extend(here / name for name in names if name.endswith(".md") and name not in reserved)
     return sorted(files)
+
+def bundle_path(vault: Path, raw: str) -> Path:
+    """Resolve a bundle-relative path, or a cwd-relative or absolute one inside the bundle."""
+    given = Path(raw).expanduser()
+    for candidate in (given,) if given.is_absolute() else (vault / given, Path.cwd() / given):
+        resolved = candidate.resolve()
+        if resolved.is_relative_to(vault) and resolved.exists():
+            return resolved
+    return (vault / given).resolve()
 
 def md_links(text: str) -> list[tuple[str, str]]:
     """Markdown file links outside code; external URLs and anchors are filtered."""
@@ -213,7 +239,8 @@ def _mask_fenced_code(text: str) -> tuple[list[str], bool]:
 
 def markdown_outside_code(text: str) -> str:
     lines, _ = _mask_fenced_code(text)
-    return "\n".join(re.sub(r"`+[^`]*`+", "", line) for line in lines)
+    # Keep a placeholder so [`label`](target) stays a link while code never becomes one.
+    return "\n".join(re.sub(r"`+[^`]*`+", "code", line) for line in lines)
 
 def resolve_link(vault: Path, src: Path, target: str) -> Path:
     """OKF §6.1: '/x.md' is bundle-relative; other paths are relative to the linking file."""
@@ -224,15 +251,18 @@ def resolve_link(vault: Path, src: Path, target: str) -> Path:
 
 def format_markdown_body(text: str, title: str) -> str:
     """Validate an authored Markdown body and store it as written."""
-    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    # Trim only blank lines and trailing space: leading indentation is Markdown (code blocks).
+    def trim(value: str) -> str:
+        return re.sub(r"\A(?:[ \t]*\n)+", "", value).rstrip()
+    text = trim(text.replace("\r\n", "\n").replace("\r", "\n"))
     if _mask_fenced_code(text)[1]:
         raise ValueError("unclosed fenced code block")
     first, _, rest = text.partition("\n")
     if re.match(r"^#\s+", first):
         if re.sub(r"^#\s+", "", first).strip().casefold() != title.casefold():
             raise ValueError("body must not start with a different H1; pass the title as the first argument")
-        text = rest.strip()
-    if not text:
+        text = trim(rest)
+    if not text.strip():
         raise ValueError("body must not be empty")
     return text
 
@@ -349,8 +379,8 @@ never changes project/global vault routing.
 
 ## Capture and compilation
 
-Capture is not compilation: `add` and `idea` always write to `notes/`; this also
-applies to `add -t reference`. The kind passed to `page` selects the maintained
+Capture is not compilation: `add` and `idea` always write to `notes/`; the CLI
+rejects `add -t <page kind>`. The kind passed to `page` selects the maintained
 folder. Confirmations and presentation changes do not each need another note.
 
 At a completed topic block, integrate supported reusable outcomes into suitable
@@ -492,8 +522,8 @@ HOOK_BLOCK = """## Second Brain (project knowledge)
 - Read `schema.md`; analyze existing local files in place and compile their supported findings, without copying them. Use `uv run {sb} --vault "{vault}" capture "Title" --source "<URI>" --body-file "<text-file>"` for a useful excerpt/summary; local file sources are hashed. New captures use `sources/YYYY-MM-DD/slug.md` with the exact capture timestamp in `generated.at`; leave legacy flat captures in place. Keep maintained knowledge in `entities/`, `concepts/`, `references/`, `topics/`, `playbooks/`.
 - Only archive newly received/downloaded originals that lack an existing permanent project location and need a managed home: `uv run {sb} --vault "{vault}" capture "Title" --source "<URI>" --body-file "<text-file>" --original "<file>" --archive-original`. Existing project files stay where they are and are referenced from `sources/`; `--original` alone only hashes/references. Reuse preserved originals in `_raw/` or legacy `raw/`; never migrate old files or links implicitly.
 - `uv run {sb} --vault "{vault}" page concept "Title" --body-file "<complete-page>" --expect-sha256 "<hash>" --reason "<reason>"` revises maintained pages; prior bytes remain in `.history/`.
-- Preserve distinct durable facts with `… --vault "{vault}" add "Title" -t decision -g tags --related notes/YYYY-MM-DD/related.md` (never secrets). New notes use day folders; do not move existing flat notes.
-- Capture is not compilation: `add`/`idea` write to `notes/`; so does `add -t reference`. `page` selects the maintained folder. Do not recapture confirmations of unchanged claims.
+- Preserve distinct durable facts with `… --vault "{vault}" add "Title" -t decision -b "<decision, why, trade-off, revisit when>" --related notes/YYYY-MM-DD/related.md` (never secrets). New notes use day folders; do not move existing flat notes.
+- Capture is not compilation: `add`/`idea` write to `notes/`; a maintained reference is `page reference`. `page` selects the maintained folder. Do not recapture confirmations of unchanged claims.
 - Normal completion requires compilation or justified deferral after a topic block. Integrate supported reusable outcomes into maintained pages, or state the deferral's reason and target. Report captures, compiled pages and open questions separately; focus the hot index on current maintained pages.
 - Explicit capture-only/open-question requests retain their scope; read-only checks authorize neither writes nor synthesis. Preserve historical notes; compilation is not verification or automatic status promotion.
 - Never silently rewrite factual claims; supersede with `… --vault "{vault}" add "Replacement" --supersedes notes/YYYY-MM-DD/old.md` (bundle-relative path; legacy flat paths also work). Respect status and stale_after during recall.

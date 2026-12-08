@@ -97,11 +97,14 @@ def main() -> int:
     sub.add_parser("init", help="create an OKF bundle and print the AGENTS.md hook")
     sub.add_parser("index", help="rebuild Markdown directory indexes and the FTS5 index")
     sub.add_parser("rebuild", help="alias for index (complete rebuild)")
-    sp = sub.add_parser("search", help="full-text search (FTS5 MATCH syntax)")
+    sp = sub.add_parser("search", help="full-text search; plain terms match any word, best first")
     sp.add_argument("query")
     sp.add_argument("-n", "--limit", type=int, default=5)
     sp.add_argument("--all", action="store_true", help="include deprecated entries")
-    ap_eval = sub.add_parser("eval", help="read-only recall@k and MRR@10 for current FTS ranking")
+    sp.add_argument("--fts", action="store_true", help="treat the query as raw FTS5 MATCH syntax")
+    sp.add_argument("--personal", action="store_true",
+                    help="include personal/ notes; only when the owner asked for them")
+    ap_eval = sub.add_parser("eval", help="read-only hit@k and MRR@10 for the current search ranking")
     ap_eval.add_argument("cases", help="JSONL with q and gold vault-relative Markdown paths")
     ap_add = sub.add_parser("add", help="create a dated OKF note with sources and links")
     ap_add.add_argument("title")
@@ -148,7 +151,7 @@ def main() -> int:
     ap_v.add_argument("path", help="bundle-relative concept path")
     ap_v.add_argument("--by", required=True,
                       help="reviewer actor: human:<id> only after a real human review, else agent:<id>")
-    ap_lint = sub.add_parser("lint", help="broken links and OKF/health report")
+    ap_lint = sub.add_parser("lint", help="broken links and OKF/health report; exits 1 on structural defects")
     ap_lint.add_argument("--fix", action="store_true", help="rebuild generated indexes and FTS only")
     sub.add_parser("orphans", help="concepts without inbound links")
     ap_dd = sub.add_parser("dedup", help="find near-duplicate pairs")
@@ -165,9 +168,11 @@ def main() -> int:
                             help="ISO date/time after which the claim needs rechecking")
     args = ap.parse_args()
 
-    if args.cmd == "selftest":
-        return cmd_selftest()
     vault = Path(args.vault).expanduser() if args.vault else vault_root()
+    if args.cmd == "selftest":
+        if args.vault:
+            sys.exit("[sb] selftest uses temporary bundles; drop --vault")
+        return cmd_selftest()
     if args.cmd != "init" and not is_bundle(vault):
         sys.exit(f"[sb] no second-brain bundle at {vault}; check --vault and the working directory, "
                  f"or create it once with: sb.py --vault {vault} init")
@@ -175,7 +180,7 @@ def main() -> int:
         "init": lambda: cmd_init(vault),
         "index": lambda: cmd_index(vault),
         "rebuild": lambda: cmd_index(vault),
-        "search": lambda: cmd_search(vault, args.query, args.limit, args.all),
+        "search": lambda: cmd_search(vault, args.query, args.limit, args.all, args.fts, args.personal),
         "eval": lambda: cmd_eval(vault, Path(args.cases).expanduser()),
         "add": lambda: cmd_add(vault, args),
         "page": lambda: cmd_page(vault, args),

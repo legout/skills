@@ -8,6 +8,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -251,7 +252,7 @@ def audit_checks() -> dict[str, bool]:
         assert evidence.returncode == other.returncode == 0
 
         # Authored Markdown is stored as written.
-        body = ("a | b\n--- | ---\n1 | 2\n\nLine one  \nLine two\n\nHeading\n=======\n\n"
+        body = ("    print(1)\n\na | b\n--- | ---\n1 | 2\n\nLine one  \nLine two\n\nHeading\n=======\n\n"
                 + "word " * 30 + "\n")
         table = run("add", "Table note", "--body-file", "-", body=body)
         page_table = run("page", "reference", "Lookup", "--body-file", "-", "--related", evidence_rel,
@@ -259,7 +260,7 @@ def audit_checks() -> dict[str, bool]:
         table_text = next(vault.glob("notes/*/table-note.md")).read_text(encoding="utf-8")
         checks["authored Markdown is stored verbatim"] = (
             table.returncode == 0 and page_table.returncode == 0
-            and body.strip() in table_text
+            and "\n\n" + body.rstrip() + "\n" in table_text
             and "Col A | Col B\n--- | ---\nx | y" in (vault / "references/lookup.md").read_text(encoding="utf-8"))
         empty_add = run("add", "Empty body")
         h1_only = run("page", "concept", "Only title", "--body-file", "-", "--related", evidence_rel,
@@ -275,12 +276,20 @@ def audit_checks() -> dict[str, bool]:
         page = vault / "concepts/stable-page.md"
         kept = run("page", "concept", "Stable page", "--body-file", "-", "--related", evidence_rel,
                    "--related", other_rel, "--source", "https://example.org/s",
-                   "--expect-sha256", file_sha256(page), "--reason", "Recheck", body="A stable claim.")
+                   "--expect-sha256", file_sha256(page), "--reason", "Recheck", body="A stable, rechecked claim.")
         status_kept = "status: stable" in frontmatter(page)
         before = page.read_bytes()
         dropped = run("page", "concept", "Stable page", "--body-file", "-", "--related", evidence_rel,
                       "--expect-sha256", file_sha256(page), "--reason", "Partial", body="A stable claim.")
         refused = dropped.returncode != 0 and page.read_bytes() == before and other_rel in dropped.stderr
+        shadowed = run("page", "concept", "Stable page", "--body-file", "-", "--related", evidence_rel,
+                       "--source", "https://example.org/s", "--expect-sha256", file_sha256(page),
+                       "--reason", "Shadow", body="A stable claim.\n\n## Related\n\n- Further reading below")
+        refused &= shadowed.returncode != 0 and page.read_bytes() == before
+        unchanged = run("page", "concept", "Stable page", "--body-file", "-", "--related", evidence_rel,
+                        "--related", other_rel, "--source", "https://example.org/s",
+                        "--expect-sha256", file_sha256(page), "--reason", "Again", body="A stable, rechecked claim.")
+        refused &= unchanged.returncode != 0 and page.read_bytes() == before
         allowed = run("page", "concept", "Stable page", "--body-file", "-", "--related", evidence_rel,
                       "--drop-evidence", "--expect-sha256", file_sha256(page), "--reason", "Withdrawn",
                       body="A stable claim.")
@@ -302,27 +311,39 @@ def audit_checks() -> dict[str, bool]:
         assert run("page", "concept", "Meta", "--body-file", "-", "--related", evidence_rel,
                    body="Claim.").returncode == 0
         meta_page.write_text(meta_page.read_text(encoding="utf-8").replace(
-            "status: draft\n", "status: draft\nowner.note: keep me\n", 1), encoding="utf-8")
+            "status: draft\n", "status: draft\nowner.note: keep me\nreview owner: Ada\n", 1), encoding="utf-8")
         meta_rev = run("page", "concept", "Meta", "--body-file", "-", "--related", evidence_rel,
                        "--expect-sha256", file_sha256(meta_page), "--reason", "Owner key", body="Claim.")
         checks["owner keys survive page revisions"] = (
-            meta_rev.returncode == 0 and "owner.note: keep me" in meta_page.read_text(encoding="utf-8"))
+            meta_rev.returncode == 0 and "owner.note: keep me" in meta_page.read_text(encoding="utf-8")
+            and "review owner: Ada" in meta_page.read_text(encoding="utf-8"))
 
         # Supersession is for atomic notes; maintained pages are revised with page.
         guarded = page.read_bytes()
         supersede_page = run("add", "Replacement", "-b", "New.", "--supersedes",
                              page.relative_to(vault).as_posix())
+        upper = page.relative_to(vault).as_posix().upper().replace(".MD", ".md")
+        case_alias = run("add", "Replacement two", "-b", "New.", "--supersedes", upper)
         checks["supersession rejects maintained pages"] = (
-            supersede_page.returncode != 0 and page.read_bytes() == guarded and "page" in supersede_page.stderr)
+            supersede_page.returncode != 0 and page.read_bytes() == guarded and "page" in supersede_page.stderr
+            and case_alias.returncode != 0 and page.read_bytes() == guarded)
 
         # Verification needs an explicit actor; the trust tier keys off the actor kind.
         missing_by = run("verify", evidence_rel)
-        agent_by = run("verify", other_rel, "--by", "agent:nothuman:claude")
+        agent_by = run("verify", other_rel, "--by", "agent:nothuman")
+        nested = run("verify", other_rel, "--by", "agent:by:human:alice")
+        commented = vault / "notes/flow-comment.md"
+        commented.write_text("---\ntype: observation\nverified: {by: agent:bot} # by: human:alice\n---\n"
+                             "# Flow comment\n\nflowtoken\n", encoding="utf-8")
+        assert run("verify", "notes/flow-comment.md", "--by", "agent:second").returncode == 0
+        flow_meta = frontmatter(commented)
         agent_search = run("search", "Another")
         checks["verification needs an explicit actor and an exact human prefix"] = (
             missing_by.returncode != 0 and "verified" not in frontmatter(vault / evidence_rel)
-            and agent_by.returncode == 0 and "human-verified" not in agent_search.stdout
-            and "machine-verified" in agent_search.stdout)
+            and agent_by.returncode == 0 and nested.returncode != 0
+            and "human-verified" not in agent_search.stdout and "machine-verified" in agent_search.stdout
+            and "human-verified" not in run("search", "flowtoken").stdout
+            and "  - {by: agent:bot}" in flow_meta and "agent:second" in flow_meta)
 
         # Lifecycle values are parsed, not substring-matched.
         commented = vault / "notes/commented.md"
@@ -348,24 +369,119 @@ def audit_checks() -> dict[str, bool]:
                    "--body-file", str(root / "crlf.md"))
         lf = run("capture", "Endings", "--source", "https://example.org/endings",
                  "--body-file", str(root / "lf.md"))
+        crlf_path = next(p for p in vault.glob("sources/*/endings*.md") if b"\r\n" in p.read_bytes())
+        assert run("verify", crlf_path.relative_to(vault).as_posix(), "--by", "human:test").returncode == 0
         checks["capture identity keeps line endings"] = (
             crlf.returncode == lf.returncode == 0 and "existing capture" not in lf.stdout
-            and len(list(vault.glob("sources/*/endings*.md"))) == 2)
+            and len(list(vault.glob("sources/*/endings*.md"))) == 2
+            and b"\n\na\r\nb\r\n" in crlf_path.read_bytes())
 
         # The predecessor is the latest capture, even after an older one was verified.
         for text in ("v1", "v2"):
-            assert run("capture", "Doc", "--source", "https://example.org/doc", "--body-file", "-",
+            assert run("capture", "Spec 2026", "--source", "https://example.org/doc", "--body-file", "-",
                        body=text).returncode == 0
-        first_doc = next(vault.glob("sources/*/doc.md")).relative_to(vault).as_posix()
+        first_doc = next(vault.glob("sources/*/spec-2026.md")).relative_to(vault).as_posix()
         assert run("verify", first_doc, "--by", "human:test").returncode == 0
-        assert run("capture", "Doc", "--source", "https://example.org/doc", "--body-file", "-",
+        assert run("capture", "Spec 2026", "--source", "https://example.org/doc", "--body-file", "-",
                    body="v3").returncode == 0
-        third = next(vault.glob("sources/*/doc-3.md")).read_text(encoding="utf-8")
-        checks["previous capture follows capture order, not mtime"] = "(doc-2.md)" in third
+        third = next(vault.glob("sources/*/spec-2026-3.md")).read_text(encoding="utf-8")
+        checks["previous capture follows capture order, not mtime"] = "(spec-2026-2.md)" in third
 
         # Dated notes are logged like every other write.
         checks["add and idea are logged"] = "`notes/" in (vault / "log.md").read_text(encoding="utf-8") and all(
             name in (vault / "log.md").read_text(encoding="utf-8") for name in ("evidence.md", "table-note.md"))
+        return checks
+
+
+def recall_checks() -> dict[str, bool]:
+    """Audit round 2: natural-language recall, owned index directories and lint exits."""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        vault = root / "vault"
+
+        def run(*args: str, body: str = "", cwd: Path | None = None) -> subprocess.CompletedProcess:
+            return subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(vault), *args],
+                                  input=body, text=True, capture_output=True, cwd=cwd)
+
+        checks: dict[str, bool] = {}
+        assert run("init").returncode == 0
+        assert run("add", "UV workspace gotcha", "-b",
+                   "uv sync ignores workspace members. C++ and node.js notes. See api-v2.").returncode == 0
+        queries = ("uv-sync", "C++", "node.js", "api-v2", "what does uv sync do?",
+                   "how do I configure uv workspace members", "UV (sync)")
+        results = [run("search", query) for query in queries]
+        checks["search accepts natural-language terms"] = all(
+            result.returncode == 0 and "uv-workspace-gotcha.md" in result.stdout for result in results)
+        expert = run("search", "workspace NOT members")
+        checks["search keeps explicit FTS5 syntax with --fts"] = (
+            run("search", "--fts", "uv AND workspace").returncode == 0
+            and run("search", "--fts", "uv-sync").returncode != 0 and expert.returncode == 0)
+        note = next(vault.glob("notes/*/uv-workspace-gotcha.md"))
+        cases = root / "cases.jsonl"
+        cases.write_text(json.dumps({"q": "what does uv sync do?",
+                                     "gold": [note.relative_to(vault).as_posix()]}) + "\n")
+        checks["eval ranks natural-language questions like search"] = "MRR@10=1.000" in run("eval", str(cases)).stdout
+
+        # Hand edits are pointed out instead of looking like missing knowledge.
+        manual = vault / "notes" / "manual.md"
+        manual.write_text("---\ntype: observation\n---\n# Manual\n\nmanualtokenxyz\n", encoding="utf-8")
+        stale = run("search", "manualtokenxyz")
+        checks["search hints at an index older than the Markdown"] = (
+            stale.returncode != 0 and "older than" in stale.stdout and "rg" in stale.stdout)
+
+        # Paths printed by search are accepted where a bundle path is expected.
+        printed = run("search", "workspace").stdout.splitlines()[0]
+        relative_to_cwd = os.path.relpath(printed, root)
+        follow = subprocess.run([sys.executable, str(CLI_PATH), "--vault", "vault", "add", "Follow-up", "-b", "More.",
+                                 "--related", relative_to_cwd], text=True, capture_output=True, cwd=root)
+        checks["--related accepts the path search printed"] = follow.returncode == 0
+
+        # Personal notes stay out of default recall and out of generated navigation.
+        personal = vault / "personal"
+        (personal / "sub").mkdir(parents=True, exist_ok=True)
+        owner_index = "# My own index\n\nOwner text.\n"
+        (personal / "index.md").write_text(owner_index, encoding="utf-8")
+        (personal / "diary.md").write_text("# Diary\n\nprivatetoken\n", encoding="utf-8")
+        (personal / "sub" / "log.md").write_text("# Training log\n\nlogtoken\n", encoding="utf-8")
+        plugin = vault / ".obsidian" / "plugins" / "x"
+        plugin.mkdir(parents=True)
+        (plugin / "README.md").write_text("# Plugin\n\nplugintoken\n", encoding="utf-8")
+        assert run("index").returncode == 0
+        default = run("search", "privatetoken")
+        requested = run("search", "--personal", "privatetoken")
+        checks["personal notes need --personal in search"] = (
+            default.returncode != 0 and "diary.md" not in default.stdout
+            and requested.returncode == 0 and "diary.md" in requested.stdout
+            and run("search", "--personal", "logtoken").returncode == 0)
+        checks["index never writes into personal/ or dot-directories"] = (
+            (personal / "index.md").read_text(encoding="utf-8") == owner_index
+            and not (personal / "sub" / "index.md").exists()
+            and not any((vault / ".obsidian").rglob("index.md"))
+            and run("search", "plugintoken", "--all").returncode != 0)
+
+        # Lint fails on structural defects and flags invalid lifecycle values.
+        clean = run("lint")
+        bad = vault / "notes" / "bad.md"
+        bad.write_text("---\ntype: observation\nstatus: depricated\nstale_after: next week\n---\n"
+                       "# Bad\n\nSee [`code`](missing-code.md).\n", encoding="utf-8")
+        broken = run("lint")
+        checks["lint exits non-zero on structural defects"] = (
+            clean.returncode == 0 and broken.returncode != 0
+            and "invalid status: notes/bad.md" in broken.stdout
+            and "invalid stale_after: notes/bad.md" in broken.stdout
+            and "missing-code.md" in broken.stdout)
+        bad.unlink()
+        # Quoted links inside a capture describe the source, not the wiki.
+        assert run("capture", "Paper", "--source", "https://example.org/p", "--body-file", "-",
+                   body="Quoted: see [Appendix](appendix.md).").returncode == 0
+        assert run("index").returncode == 0
+        checks["lint ignores links quoted inside source captures"] = run("lint").returncode == 0
+        wikilink_add = run("add", "Wiki", "-b", "See [[Evidence]].")
+        wikilink_page = run("page", "concept", "Wiki page", "--body-file", "-", "--related",
+                            note.relative_to(vault).as_posix(), body="See [[Evidence]].")
+        code_label = run("add", "Code label", "-b", "See [`x.md`](missing-x.md).")
+        checks["writers reject wikilinks and broken code-label links"] = (
+            wikilink_add.returncode != 0 and wikilink_page.returncode != 0 and code_label.returncode != 0)
         return checks
 
 
@@ -522,7 +638,7 @@ def cmd_selftest() -> int:
             rc_graph_orphans = cmd_orphans(graph_vault)
         graph_search_buf = io.StringIO()
         with contextlib.redirect_stdout(graph_search_buf):
-            rc_personal_search = cmd_search(graph_vault, "quartzsource", 5, False)
+            rc_personal_search = cmd_search(graph_vault, "quartzsource", 5, False, personal=True)
         graph_orphans = orphan_buf.getvalue()
         personal_search = graph_search_buf.getvalue()
         proc = subprocess.run(  # Regression: exercise idea through argparse, not injected namespaces.
@@ -1043,8 +1159,8 @@ def cmd_selftest() -> int:
                     == [str(alpha), str(beta)]
                 and eval_unchanged and eval_proc.stdout.count("rank=1") == 1
                 and eval_proc.stdout.count("rank=2") == 1
-                and "recall@1=25.0%" in eval_proc.stdout
-                and "recall@10=50.0%" in eval_proc.stdout
+                and "hit@1=25.0%" in eval_proc.stdout
+                and "hit@10=50.0%" in eval_proc.stdout
                 and "MRR@10=0.375" in eval_proc.stdout,
             "eval rejects empty gold instead of scoring a miss": eval_bad.returncode != 0
                 and "gold" in eval_bad.stderr,
@@ -1131,7 +1247,9 @@ def cmd_selftest() -> int:
                 and "source" in bad_source_proc.stderr.lower()
                 and not any(vault.glob("notes/*/missing-local-source*")),
             "all content directories have indexes": all(path.exists() for path in (
-                root_index, notes_index, topics_index, personal_index, nested_index,
+                root_index, notes_index, topics_index, nested_index,
+            )) and not personal_index.exists() and all((
+                True,
             )),
             "generated indexes preserve curation and link documents": "Keep root curation." in first_index
                 and "Preserve quoted markers." in first_index
@@ -1139,11 +1257,11 @@ def cmd_selftest() -> int:
                 and "notes/index.md" in first_index and "node-a.md" in notes_index.read_text(encoding="utf-8")
                 and "deep%20note.md" in nested_index.read_text(encoding="utf-8"),
             "index rebuild is deterministic": first_index == repeated_index,
-            "lint detects index drift and broken links": rc_graph_lint == 0
+            "lint detects index drift and broken links": rc_graph_lint == 1
                 and "index drift" in drift_report.lower() and "FTS drift" in drift_report
                 and "missing.md" in drift_report and "curated-missing.md" in drift_report
                 and "deep%20note.md" not in drift_report,
-            "lint fix repairs only generated artifacts": rc_graph_fix == 0
+            "lint fix repairs only generated artifacts": rc_graph_fix == 1  # broken links remain
                 and broken_note.read_bytes() == original_broken_note
                 and node_b.read_bytes() == original_node_b
                 and "notes/index.md" in root_index.read_text(encoding="utf-8")
@@ -1171,7 +1289,7 @@ def cmd_selftest() -> int:
             "verification is visible": "human-verified" in out,
             "log written": (vault / "log.md").exists(),
             "OKF type recorded": parse_note(old, vault)["type"] == "failure",
-            "lint finds broken links": rc7 == 0 and "not-there.md" in out,
+            "lint finds broken links": rc7 == 1 and "not-there.md" in out,
             "orphans runs": rc8 == 0,
             "dedup finds the pair": rc3b == 0 and rc9 == 0 and "marimo-batch-reporting-as-the-default" in out and "marimo-batch-reporting-copy" in out and "~" in out,
             "meta_name parser": meta_name({"metaVariables": {"single": {"NAME": {"text": "my_fn"}}}}) == "my_fn",
@@ -1190,6 +1308,7 @@ def cmd_selftest() -> int:
         checks.update(regression_checks())
         checks.update(integrity_checks())
         checks.update(audit_checks())
+        checks.update(recall_checks())
         checks["tied search ranks retain Path ordering"] = index_order_check()
         failed = [k for k, v in checks.items() if not v]
         if failed:

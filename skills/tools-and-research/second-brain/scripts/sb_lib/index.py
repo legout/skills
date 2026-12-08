@@ -14,12 +14,13 @@ from pathlib import Path
 from .common import (
     INDEX_END,
     INDEX_START,
+    actor_kinds,
     PAGE_FOLDERS,
     _mask_fenced_code,
     atomic_write_text,
     connect,
     db_path,
-    ensure_bundle,
+    is_personal,
     markdown_link,
     note_files,
     parse_instant,
@@ -27,10 +28,15 @@ from .common import (
 )
 
 def index_catalog(vault: Path) -> dict[Path, list[dict]]:
-    """Read each note once for navigation and FTS, grouped by its owning directory."""
-    catalog = {vault: [], **{vault / name: [] for name in
-               ("notes", "sources", *PAGE_FOLDERS.values(), "personal")}}
+    """Group knowledge notes by the directory whose generated index lists them.
+
+    personal/ is owner territory: its notes are searchable on request but get no
+    generated navigation, so the CLI never writes there.
+    """
+    catalog = {vault: [], **{vault / name: [] for name in ("notes", "sources", *PAGE_FOLDERS.values())}}
     for note in note_files(vault):
+        if is_personal(vault, note):
+            continue
         catalog.setdefault(note.parent, []).append(parse_note(note, vault))
         directory = note.parent
         while directory != vault:
@@ -38,6 +44,17 @@ def index_catalog(vault: Path) -> dict[Path, list[dict]]:
             catalog.setdefault(directory, [])
     return dict(sorted(catalog.items(), key=lambda item:
                        (len(item[0].relative_to(vault).parts), item[0].as_posix())))
+
+def index_rows(vault: Path) -> list[dict]:
+    """Every searchable note, personal ones included; search filters them by default."""
+    return [parse_note(note, vault) for note in note_files(vault)]
+
+def fts_query(query: str, raw: bool) -> str:
+    """Plain terms become quoted phrases joined by OR, so punctuation never breaks a search."""
+    if raw:
+        return query
+    terms = [term for term in query.split() if re.search(r"\w", term)]
+    return " OR ".join('"' + term.replace('"', '""') + '"' for term in terms) or '""'
 
 def index_block(vault: Path, directory: Path, catalog: dict[Path, list[dict]]) -> str:
     index = directory / "index.md"
@@ -91,9 +108,8 @@ def render_index(vault: Path, directory: Path, catalog: dict[Path, list[dict]]) 
 
 def cmd_index(vault: Path) -> int:
     vault = vault.resolve()
-    ensure_bundle(vault)
     catalog = index_catalog(vault)
-    rows = sorted((row for notes in catalog.values() for row in notes), key=lambda row: Path(row["path"]))
+    rows = sorted(index_rows(vault), key=lambda row: Path(row["path"]))
     untyped = [r["path"] for r in rows if not r["type"] and not r["path"].startswith("personal/")]
     indexes = [(directory / "index.md", render_index(vault, directory, catalog))
                for directory in catalog]
@@ -126,28 +142,42 @@ def cmd_index(vault: Path) -> int:
             print(f"    {p}")
     return 0
 
-def ranked_rows(con: sqlite3.Connection, query: str, limit: int, show_all: bool) -> list[tuple]:
-    # One ranking/filter path for interactive search and evaluation.
+def ranked_rows(con: sqlite3.Connection, query: str, limit: int, show_all: bool,
+                personal: bool = False) -> list[tuple]:
+    # One ranking/filter path for interactive search and evaluation; all values are bound.
     return con.execute(
         "SELECT path, title, type, tags, relevance, status, stale_after, verified,"
         " snippet(notes, 8, '>>', '<<', '…', 12)"
-        " FROM notes WHERE notes MATCH ? AND (? OR status != 'deprecated') ORDER BY rank LIMIT ?",
-        (query, show_all, limit),
+        " FROM notes WHERE notes MATCH ? AND (? OR status != 'deprecated')"
+        " AND (? OR path NOT LIKE 'personal/%') ORDER BY rank LIMIT ?",
+        (query, show_all, personal, limit),
     ).fetchall()
 
-def cmd_search(vault: Path, query: str, limit: int, show_all: bool) -> int:
+def grep_hint(vault: Path, query: str) -> str:
+    return f"rg -i {query!r} {vault} --glob '!personal/**'"
+
+def search_error(exc: sqlite3.OperationalError, vault: Path, raw: bool) -> str:
+    if "no such table" in str(exc) or "no such column" in str(exc) and not raw:
+        return f"[sb] index.db has an outdated layout ({exc}); an authorized `index` run rebuilds it"
+    if raw:
+        return f"[sb] FTS5 query error ({exc}); drop --fts to search plain terms"
+    return f"[sb] search error ({exc})"
+
+def cmd_search(vault: Path, query: str, limit: int, show_all: bool,
+               raw: bool = False, personal: bool = False) -> int:
     if limit < 1:
         sys.exit("[sb] --limit must be at least 1")
     db = db_path(vault)
     if not db.exists():
-        print(f"[sb] No index. Run 'sb index' first (or rg -i {query!r} {vault}).")
+        print(f"[sb] No search index yet; an authorized `index` run creates it. Meanwhile: {grep_hint(vault, query)}")
         return 1
     con = sqlite3.connect(db)
+    match = fts_query(query, raw)
     try:
-        rows = ranked_rows(con, query, limit, show_all)
+        rows = ranked_rows(con, match, limit, show_all, personal)
     except sqlite3.OperationalError as exc:
         con.close()
-        sys.exit(f"[sb] Search error ({exc}). Stale index? Run 'sb index'.")
+        sys.exit(search_error(exc, vault, raw))
     now = dt.datetime.now(dt.timezone.utc)
     for path, title, ntype, tags, rel, status, stale_after, verified, snip in rows:
         stale = ""
@@ -156,20 +186,24 @@ def cmd_search(vault: Path, query: str, limit: int, show_all: bool) -> int:
             if inst and now >= inst:
                 stale = " [STALE]"
         # OKF §5.3: the tier keys off the actor kind, not a substring anywhere in the entry.
-        actors = re.findall(r"by:\s*\"?([a-z]+):", verified)
-        trust = "human-verified" if "human" in actors else "machine-verified" if verified else ""
+        trust = "human-verified" if "human" in actor_kinds(verified) else "machine-verified" if verified else ""
         meta = " ".join(x for x in (ntype, rel, trust, status if status != "stable" else "", tags) if x)
         print(f"{vault / path}\n    {title}  [{meta}]{stale}\n    …{snip}…")
     if not rows:
         extra = ""
         if not show_all:
             hidden = con.execute(
-                "SELECT count(*) FROM notes WHERE notes MATCH ? AND status = 'deprecated'", (query,)
+                "SELECT count(*) FROM notes WHERE notes MATCH ? AND status = 'deprecated'"
+                " AND (? OR path NOT LIKE 'personal/%')", (match, personal),
             ).fetchone()[0]
             if hidden:
                 extra = f" ({hidden} deprecated entries hidden; use --all to show them)"
         con.close()
         print(f"[sb] No matches for {query!r}.{extra}")
+        newer = [p for p in note_files(vault) if p.stat().st_mtime_ns > db.stat().st_mtime_ns]
+        if newer:
+            print(f"[sb] index.db is older than {len(newer)} Markdown file(s); an authorized "
+                  f"`index` run refreshes it. Meanwhile: {grep_hint(vault, query)}")
         return 1
     con.close()
     return 0
@@ -207,7 +241,7 @@ def cmd_eval(vault: Path, cases_file: Path) -> int:
         try:
             for line_no, query, gold in cases:
                 try:
-                    paths = [row[0] for row in ranked_rows(con, query, 10, False)]
+                    paths = [row[0] for row in ranked_rows(con, fts_query(query, False), 10, False)]
                 except sqlite3.OperationalError as exc:
                     sys.exit(f"[sb] eval line {line_no}: search error: {exc}")
                 ranks.append(next((i for i, path in enumerate(paths, 1) if path in gold), None))
@@ -218,7 +252,7 @@ def cmd_eval(vault: Path, cases_file: Path) -> int:
     for i, (line_no, query, _) in enumerate(cases):
         rank = ranks[i]
         print(f"[sb] eval line {line_no}: {'rank=' + str(rank) if rank else 'MISS'} q={json.dumps(query, ensure_ascii=False)}")
-    score = " ".join(f"recall@{k}={sum(rank is not None and rank <= k for rank in ranks) / len(ranks):.1%}"
+    score = " ".join(f"hit@{k}={sum(rank is not None and rank <= k for rank in ranks) / len(ranks):.1%}"
                      for k in (1, 3, 5, 10))
     mrr = sum(1 / rank for rank in ranks if rank is not None) / len(ranks)
     print(f"[sb] eval: {len(ranks)} cases, {score} MRR@10={mrr:.3f}")

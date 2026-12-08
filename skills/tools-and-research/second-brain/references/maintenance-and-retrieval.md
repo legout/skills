@@ -13,7 +13,7 @@ uv run <skill-dir>/scripts/sb.py --vault knowledge init
 ## Structural checks are not compilation
 
 ```bash
-uv run <skill-dir>/scripts/sb.py --vault knowledge lint      # links, wikilinks, types, index/FTS drift, status, expired stale_after paths
+uv run <skill-dir>/scripts/sb.py --vault knowledge lint      # exits 1 on broken links, wikilinks, missing type, invalid status/stale_after or drift; lists expired paths
 uv run <skill-dir>/scripts/sb.py --vault knowledge orphans   # missing inbound links, not a demand for new ones
 uv run <skill-dir>/scripts/sb.py --vault knowledge dedup     # similarity candidates, not permission to delete
 uv run <skill-dir>/scripts/sb.py --vault knowledge stats
@@ -25,7 +25,7 @@ Content maintenance: look for unsupported claims, unintegrated sources, disagree
 
 ## Evaluate real retrieval questions
 
-Only with owner approval: keep JSONL cases outside the vault, one real question and at least one acceptable bundle-relative path per line, using `search`'s FTS5 terms.
+Only with owner approval: keep JSONL cases outside the vault, one real question and at least one acceptable bundle-relative path per line, phrased as an agent would type it into `search`.
 
 ```jsonl
 {"q":"research agents","gold":["concepts/research-agents.md"]}
@@ -35,4 +35,4 @@ Only with owner approval: keep JSONL cases outside the vault, one real question 
 uv run <skill-dir>/scripts/sb.py --vault knowledge eval /path/to/cases.jsonl
 ```
 
-`eval` is read-only and reports first gold rank, recall@1/3/5/10 and MRR@10 with `search`'s ranking. A miss may lie in the query, gold choice, sources or index. Scores measure retrieval, not claim correctness; `selftest` checks mechanics, not model compliance. Never invent cases, reindex a real vault or claim improvement without approval and measurement.
+`eval` is read-only and reports first gold rank, hit@1/3/5/10 (share of questions with an acceptable path in the top k) and MRR@10 with `search`'s default ranking. A miss may lie in the query, gold choice, sources or index. Scores measure retrieval, not claim correctness; `selftest` checks mechanics, not model compliance. Never invent cases, reindex a real vault or claim improvement without approval and measurement.
