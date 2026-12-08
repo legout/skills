@@ -6,6 +6,8 @@ matching Git tag exists.
 
 ## Unreleased
 
+- Removed `modern-data-engineering`; it is maintained in the EWN skill catalog.
+
 - Added `modern-data-engineering` for table-first Python data pipelines: engine routing across Polars, DuckDB, PyArrow and deltalake, a top-10 never/instead table, incremental and idempotent write contracts, library-before-handwritten-algorithm rule, a heuristic anti-pattern lint (`check_antipatterns.py`) and a keyed output-parity check (`compare_outputs.py`). Both scripts run via `uv run --script`. Also ships a `storage.md` reference (target format by consumer, object-store reader constraints) and a `json_flatten.py` template.
 - **Breaking:** Retired `orchestrate-implementation` (and its handoff test and catalog pins); multi-task implementation is owned by [Foreman](https://github.com/legout/foreman), which also replaced `pi-implementation-orchestrator`. `shape-design` and `write-implementation-plan` hand approved work to the Foreman in Foreman projects, `land-changes` and `merge-worktree` drop the orchestrator-candidate handoff, and the adapted upstream entries that lived only in the retired skill were removed from `sources.json`.
 - `deslop`: Quality also covers context-bound names and aliases or fallbacks for superseded forms of an unshipped change (carried over from the retired `simplify-code`); on a failing check, a simplification that caused it is reverted and the failed check rerun unless the reverted state was already verified; the revert or an in-scope fix is the one fix pass, and a failure already red on the baseline is no ground to revert.
