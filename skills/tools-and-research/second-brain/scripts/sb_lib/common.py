@@ -363,8 +363,8 @@ is defined by that skill, not here.
 - Add placement rules, naming, tags or project IDs this bundle should follow.
 """
 
-def ensure_bundle(vault: Path) -> bool:
-    """Create missing OKF structure; return True only for a newly created index.md."""
+def create_bundle(vault: Path) -> None:
+    """Create missing OKF structure; existing files are never replaced (`init` only)."""
     vault.mkdir(parents=True, exist_ok=True)
     (vault / "notes").mkdir(exist_ok=True)
     (vault / "sources").mkdir(exist_ok=True)
@@ -388,7 +388,6 @@ def ensure_bundle(vault: Path) -> bool:
         (vault / "log.md").write_text("# Update Log\n", encoding="utf-8")
     if created:
         write_log(vault, "Initialization", f"Bundle created — {now_utc()} by {ACTOR}")
-    return created
 
 def deprecate(vault: Path, target: Path, successor_rel: str, successor_title: str) -> None:
     """OKF claim update: retain the previous claim and mark it deprecated."""

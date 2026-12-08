@@ -23,7 +23,7 @@ from .common import (
     atomic_write_text,
     dated_path,
     deprecate,
-    ensure_bundle,
+    create_bundle,
     file_sha256,
     format_markdown_body,
     markdown_link,
@@ -73,6 +73,19 @@ def read_body(body_file: str) -> str:
         return data.decode("utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         sys.exit(f"[sb] cannot read --body-file {body_file}: {exc}")
+
+def supplied_body(args: argparse.Namespace) -> str:
+    """The --body-file text sb.py read before locking, else read it now."""
+    text = getattr(args, "body_text", None)
+    return read_body(args.body_file) if text is None else text
+
+def related_target(vault: Path, raw: str, *, exclude: Path | None = None) -> Path:
+    """Resolve one --related path to a different Markdown note inside the bundle."""
+    target = bundle_path(vault, raw)
+    if (not target.is_relative_to(vault) or not target.is_file() or target == exclude
+            or target.name in RESERVED or target.suffix.lower() != ".md"):
+        sys.exit(f"[sb] --related must point to a different Markdown note inside the bundle: {raw}")
+    return target
 
 def create_exclusive(vault: Path, folder: str, title: str, text: str) -> Path:
     """Write a new dated file without ever replacing one a parallel writer created."""
@@ -135,8 +148,7 @@ def cmd_add(vault: Path, args: argparse.Namespace) -> int:
     if body_file is not None:
         if raw_body:
             sys.exit("[sb] --body and --body-file cannot be used together")
-        raw_body = getattr(args, "body_text", None)
-        raw_body = read_body(body_file) if raw_body is None else raw_body
+        raw_body = supplied_body(args)
     try:
         body = format_markdown_body(raw_body, args.title)
     except ValueError as exc:
@@ -151,10 +163,7 @@ def cmd_add(vault: Path, args: argparse.Namespace) -> int:
     related: list[tuple[Path, str]] = []
     seen_related: set[Path] = set()
     for raw_path in getattr(args, "related", []) or []:
-        target = bundle_path(vault, raw_path)
-        if (not target.is_relative_to(vault) or not target.is_file()
-                or target.name in RESERVED or target.suffix.lower() != ".md"):
-            sys.exit(f"[sb] --related must point to a Markdown note inside the bundle: {raw_path}")
+        target = related_target(vault, raw_path)
         if target not in seen_related:
             related.append((target, parse_note(target, vault)["title"]))
             seen_related.add(target)
@@ -238,9 +247,8 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
     origins = project_origins(args, _capture_fields(page).get("origin_projects", "") if old is not None else "")
     if old is None and not args.source and not args.related:
         sys.exit("[sb] page requires at least one --source or --related evidence path")
-    body_text = getattr(args, "body_text", None)
     try:
-        body = format_markdown_body(read_body(args.body_file) if body_text is None else body_text, title)
+        body = format_markdown_body(supplied_body(args), title)
     except ValueError as exc:
         sys.exit(f"[sb] page body: {exc}")
     status = args.status or (parse_note(page, vault)["status"] if old is not None else "draft")
@@ -253,10 +261,7 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
             sys.exit(f"[sb] page link target not found: [{label}]({target})")
     related: list[str] = []
     for rel in dict.fromkeys(args.related):
-        target = bundle_path(vault, rel)
-        if (not target.is_relative_to(vault) or not target.is_file()
-                or target.name in RESERVED or target == page or target.suffix != ".md"):
-            sys.exit(f"[sb] page related target must be a different Markdown file in the bundle: {rel}")
+        target = related_target(vault, rel, exclude=page)
         related.append(markdown_link(page, target, parse_note(target, vault)["title"]))
     try:
         sources = [source_link(vault, page, source, i) for i, source in enumerate(args.source, 1)]
@@ -353,8 +358,7 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
         original = (original if original.is_absolute() else vault / original).resolve()
     if original is not None and not original.is_file():
         sys.exit(f"[sb] capture: original file not found: {original}")
-    body = getattr(args, "body_text", None)
-    body = read_body(args.body_file) if body is None else body
+    body = supplied_body(args)
     if not body.strip():
         sys.exit("[sb] capture: source text must not be empty")
     try:
@@ -485,7 +489,7 @@ def cmd_verify(vault: Path, rel: str, by: str) -> int:
 def cmd_init(vault: Path) -> int:
     """Create missing OKF bundle structure and print the AGENTS.md hook."""
     vault = vault.resolve()
-    ensure_bundle(vault)
+    create_bundle(vault)
     print(f"[sb] OKF v0.2 bundle ready: {vault}")
     try:
         hook_vault = vault.relative_to(Path.cwd().resolve()).as_posix()
