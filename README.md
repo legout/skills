@@ -59,6 +59,7 @@ Until the first tag is published, `0.1.0` remains unreleased. To inspect any pub
 ### Engineering
 
 - **`deslop`** — behavior-preserving KISS simplification for settled diffs, files, directories, or projects; proposals first, edits when authorized.
+- **`modern-data-engineering`** — table-first Python data pipelines (Polars, DuckDB, PyArrow, deltalake) instead of row loops, dicts, temp files, or pandas; engine routing, incremental/idempotent writes, an anti-pattern lint, and output parity check.
 - **`modern-python`** — uv, Ruff, and ty setup or migration.
 - **`systematic-debugging`** — reproducible root-cause diagnosis.
 - **`test-diet`** — slim a test suite to behavior-proving tests; every deletion mapped to a surviving assertion and a caught fault, owner approval first.
