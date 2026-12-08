@@ -1,4 +1,4 @@
-# Review checklist for your own diff (answer each; fix or justify)
+# Review checklist for a data-pipeline diff (answer each; fix or justify)
 
 `scripts/check_antipatterns.py <files>` flags the common forms of row loops/UDFs, list-of-dict building, tempfile, pandas,
 broad `except` and f-string SQL (use parameters: `read_parquet(?)`). 0 findings is not a pass; ask yourself:

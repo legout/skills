@@ -9,7 +9,7 @@ Every loop over records is an unwritten table operation. Describe the result (fi
 group_by, explode, window), let the engine run it, stream what does not fit in RAM.
 
 ## Before you write code
-1. **What is the table?** Rows, keys, types. A `list[dict]` means you skipped this step.
+1. **What is the table?** Rows, keys, types. With a `list[dict]`, define the table first.
 2. **Which operation?** filter / join / anti-join / group_by / explode+unnest / window / concat. Name it.
 3. **How big?** Unknown: assume big.
 4. **What is new?** Define key + watermark first. A rerun without new data writes 0 rows.
@@ -50,7 +50,7 @@ Pick the write contract first: insert-only (default), partition-replace, or upse
 append/replace behaviour: check `references/routing.md` before using `write_dataset` or `partition_by`.
 
 ## Before you finish
-Run `uv run <skill-dir>/scripts/check_antipatterns.py <your files>` (exit 2 = nothing checked; 0 findings is not a pass)
+Run `uv run <skill-dir>/scripts/check_antipatterns.py <files>` (exit 2 = nothing checked; 0 findings is not a pass)
 and answer `references/review-checklist.md`. For a rewrite, run `uv run <skill-dir>/scripts/compare_outputs.py old new --keys ...`
 on fixture-sized outputs with unique keys (values by key, not counts) and run the pipeline twice (the second run writes 0 rows).
 

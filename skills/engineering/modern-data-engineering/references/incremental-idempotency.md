@@ -11,7 +11,7 @@ Decide before coding: **which column defines "new"**, where the max is read (the
 Do not reuse checkpoints across contracts.
 
 1. **Anti-join on keys** reads only key columns and only files/partitions overlapping the new range; cast keys to the finer dtype first. Lookback windows only together with this dedup.
-2. **Checkpoint/offset/marker last.** Kafka: auto-commit off; after all sinks succeeded, commit explicit offsets (last processed + 1 per partition) and check the result; never commit a record you did not write. Filtered/partial runs never advance a global checkpoint. Corrupt state raises. Progress comes from the position of the processed input, not `max(target)`.
+2. **Checkpoint/offset/marker last.** Kafka: auto-commit off; after all sinks succeeded, commit explicit offsets (last processed + 1 per partition) and check the result; never commit a record that was not written. Filtered/partial runs never advance a global checkpoint. Corrupt state raises. Progress comes from the position of the processed input, not `max(target)`.
 3. **No delete-then-append or overwrite as an "atomic" step on object storage.** Write new files first, verify them, retire old ones after. A footer row count says nothing about content.
 4. **Compact** when a partition accumulates many small files; never rewrite the whole history to append.
 5. **Memory:** never materialise a whole table; announce expensive runs and offer a one-partition probe.
