@@ -23,14 +23,14 @@ uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Downloaded paper" \
 
 ## Honest scope
 
-- A capture with the same source URI, text, scope, original bytes and origin projects returns the existing snapshot; a change to any of them creates a linked new one. Hashes identify what was captured; they do not prove authenticity, completeness or present availability.
+- A capture with the same source URI, text, scope, original bytes and origin projects returns the existing snapshot (with `--archive-original`, only one that already references a verified preserved copy). Otherwise it creates a new snapshot, linked to the latest earlier capture of the same URI; a different URI starts a new history. Hashes identify what was captured; they do not prove authenticity, completeness or present availability.
 - `--scope excerpt` is the default; pass `full` only for complete text. Older captures without `capture_scope` have unknown scope; never treat them as complete. For a URL you have not read, write a labeled draft pointer with `add --status draft`, never a capture.
 - `sources/` records what one source says; maintained pages hold the current source-grounded synthesis. Compare supporting, narrowing and contradicting material before compiling, and keep provenance beside each material claim.
 
 ## Revise the right surface
 
 - **Atomic claim:** `add --supersedes <note>`; the old note stays readable as `deprecated`. Compiling a note into a page is no reason to deprecate it.
-- **Maintained page:** `page` with the complete body, every `--related`/`--source` it should keep, `--expect-sha256` and `--reason`. The CLI refuses a revision that drops evidence (unless `--drop-evidence`) or changes nothing; it keeps the status and owner metadata unless you change them, archives the prior bytes in `.history/`, logs the reason, resets verification and refuses slug-changing retitles.
+- **Maintained page:** revise with `page` as SKILL.md describes. The CLI refuses a revision that drops evidence (unless `--drop-evidence`) or changes nothing; it keeps the status and owner metadata unless you change them, archives the prior bytes in `.history/`, logs the reason, resets verification and refuses slug-changing retitles.
 - **Source capture:** never revised; record review with `verify` instead.
 
 ## Status and verification

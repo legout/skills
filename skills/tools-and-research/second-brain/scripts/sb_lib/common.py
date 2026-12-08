@@ -322,10 +322,12 @@ def write_log(vault: Path, label: str, message: str) -> None:
         insert_at = heading.end()
     today = dt.date.today().isoformat()
     line = f"* **{label}**: {message}"
-    if f"## {today}\n" in text:
-        text = text.replace(f"## {today}\n", f"## {today}\n{line}\n", 1)
+    head, body = text[:insert_at], text[insert_at:]
+    if re.search(rf"^## {today}\n", body, re.M):
+        body = re.sub(rf"^## {today}\n", f"## {today}\n{line}\n", body, count=1, flags=re.M)
     else:
-        text = text[:insert_at] + f"\n## {today}\n{line}\n" + text[insert_at:]
+        body = f"\n## {today}\n{line}\n" + body
+    text = head + body
     log.write_text(text, encoding="utf-8")
 
 DEFAULT_SCHEMA = """# Wiki schema

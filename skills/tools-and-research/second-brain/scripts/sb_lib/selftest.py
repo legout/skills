@@ -408,6 +408,15 @@ def audit_checks() -> dict[str, bool]:
         checks["previous capture follows capture order, not mtime"] = "(spec-2026-2.md)" in third
 
         # Dated notes are logged like every other write.
+        today = dt.date.today().isoformat()
+        log_vault = root / "log-vault"
+        assert run("init", vault_path=log_vault).returncode == 0
+        (log_vault / "log.md").write_text(f"---\ntype: changelog\nnote: |\n  ## {today}\n---\n# Old Log\n\n- old entry\n",
+                                          encoding="utf-8")
+        assert run("add", "Logged", "-b", "x", vault_path=log_vault).returncode == 0
+        logged = (log_vault / "log.md").read_text(encoding="utf-8")
+        checks["log entries never land in owner frontmatter"] = logged.startswith(
+            f"---\ntype: changelog\nnote: |\n  ## {today}\n---\n# Old Log\n\n## {today}\n* **Note**")
         checks["add and idea are logged"] = "`notes/" in (vault / "log.md").read_text(encoding="utf-8") and all(
             name in (vault / "log.md").read_text(encoding="utf-8") for name in ("evidence.md", "table-note.md"))
         return checks
@@ -447,7 +456,8 @@ def recall_checks() -> dict[str, bool]:
         manual.write_text("---\ntype: observation\n---\n# Manual\n\nmanualtokenxyz\n", encoding="utf-8")
         stale = run("search", "manualtokenxyz")
         checks["search hints at an index older than the Markdown"] = (
-            stale.returncode != 0 and "older than" in stale.stdout and "--glob '!**/personal/**'" in stale.stdout)
+            stale.returncode != 0 and "older than" in stale.stdout
+            and "rg -i -F --glob '!**/personal/**' -- manualtokenxyz" in stale.stdout)
 
         # Paths printed by search are accepted where a bundle path is expected.
         printed = run("search", "workspace").stdout.splitlines()[0]
