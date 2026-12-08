@@ -28,7 +28,6 @@ from .common import (
     parse_instant,
     parse_note,
     slugify,
-    write_log,
 )
 from .index import (
     cmd_index,
@@ -45,8 +44,6 @@ from .maintenance import (
     cmd_dedup,
     cmd_lint,
     cmd_orphans,
-    meta_name,
-    resolve_import,
 )
 
 def _ns(**kw):
@@ -197,7 +194,7 @@ def integrity_checks() -> dict[str, bool]:
         block.write_text('---\ntype: concept\naliases:\n  - blockalias\n---\n# Block\n\nA fact.\n')
         con = sqlite3.connect(vault / "index.db")
         con.execute("DROP TABLE notes")
-        con.execute("CREATE VIRTUAL TABLE notes USING fts5(path,title,type,tags,relevance,status,stale_after,verified,body)")
+        con.execute("CREATE VIRTUAL TABLE notes USING fts5(path,title,type,tags,status,stale_after,verified,body)")
         con.close()
         legacy_drift = run("lint")
         rebuilt = run("index")
@@ -491,19 +488,19 @@ def cmd_selftest() -> int:
         rc0 = cmd_init(vault)
         rc1 = cmd_add(vault, _ns(title="UV Workspace Gotcha", type="failure", tags="python, uv",
                                  origin_project=["featherbi", "featherbi"],
-                                 relevance="high", status="stable", supersedes=None, source=[],
+                                 status="stable", supersedes=None, source=[],
                                  body="uv sync ignores workspace members without an explicit source. Fix: set tool.uv.sources."))
         old = next(vault.glob("notes/*/uv-workspace*"))
         rc2 = cmd_add(vault, _ns(title="UV Workspace Final", type="decision", tags="python, uv",
-                                 relevance="high", status="stable",
+                                 status="stable",
                                  supersedes=str(old.relative_to(vault)), source=[],
                                  body="Final solution: tool.uv.sources + workspace members."))
-        rc3 = cmd_idea(vault, "Marimo batch reporting as the default", _ns(tags="", relevance="low", supersedes=None, source=[], origin_project=["featherbi"]))
+        rc3 = cmd_idea(vault, "Marimo batch reporting as the default", _ns(tags="", supersedes=None, source=[], origin_project=["featherbi"]))
         rc3b = cmd_add(vault, _ns(title="Marimo Batch Reporting Copy", type="insight", tags="",
-                                  relevance="low", status="stable", supersedes=None, source=[],
+                                  status="stable", supersedes=None, source=[],
                                   body="Marimo batch reporting as the default"))
         rc4 = cmd_add(vault, _ns(title="UV Duplicate", type="failure", tags="python",
-                                 relevance="medium", status="stable", supersedes=None, source=["https://docs.astral.sh/uv/"],
+                                 status="stable", supersedes=None, source=["https://docs.astral.sh/uv/"],
                                  body="uv sync ignores workspace members without an explicit source. Fix: set tool.uv.sources."))
         manual_broken_link = vault / "notes" / "manual-broken-link.md"
         manual_broken_link.write_text(
@@ -519,12 +516,12 @@ def cmd_selftest() -> int:
             encoding="utf-8",
         )
         rc2vb = cmd_verify(vault, str(block_note.relative_to(vault)), "human:new")
-        rc_t = cmd_add(vault, _ns(title="Custom Type Test", type="code-graph", tags="",
-                                  relevance="low", status="stable", supersedes=None, source=[],
+        rc_t = cmd_add(vault, _ns(title="Custom Type Test", type="profile", tags="",
+                                  status="stable", supersedes=None, source=[],
                                   body="Free-form OKF type."))
         long_body = "Plain prose should wrap into readable Markdown paragraphs. " * 4
         rc_format = cmd_add(vault, _ns(title="Formatted Plain Body", type="observation", tags="",
-                                       relevance="medium", status="stable", supersedes=None,
+                                       status="stable", supersedes=None,
                                        source=[], related=[], body=long_body))
         formatted_note = next(vault.glob("notes/*/formatted-plain-body*"))
         formatted_body = parse_note(formatted_note, vault)["body"]
@@ -654,17 +651,10 @@ def cmd_selftest() -> int:
             rc8 = cmd_orphans(vault)
             rc9 = cmd_dedup(vault, 0.75)
         out = buf.getvalue()
-        migration_vault = Path(td) / "migration"
-        migration_vault.mkdir()
-        (migration_vault / "log.md").write_text(
-            "---\ntype: changelog\n---\n# Old Log\n\n- old entry\n", encoding="utf-8")
-        write_log(migration_vault, "Update", "new entry")
-        migrated_log = (migration_vault / "log.md").read_text(encoding="utf-8")
         init_entries = (vault / "log.md").read_text(encoding="utf-8").count("**Initialization**")
         with contextlib.redirect_stdout(io.StringIO()):
             rc0b = cmd_init(vault)
         init_entries_after = (vault / "log.md").read_text(encoding="utf-8").count("**Initialization**")
-        known = {"src/b.ts": Path("src/b.ts")}
         wiki_vault = Path(td) / "wiki-vault"
         with contextlib.redirect_stdout(io.StringIO()):
             cmd_init(wiki_vault)
@@ -931,7 +921,7 @@ def cmd_selftest() -> int:
                              supersedes: str | None = None) -> int:
             with contextlib.redirect_stdout(io.StringIO()):
                 return cmd_add(target, _ns(
-                    title=title, type=note_type, tags="", relevance="low", status="stable",
+                    title=title, type=note_type, tags="", status="stable",
                     supersedes=supersedes, source=[], body=body))
 
         legacy = vault / "notes" / "2000-01-01-legacy.md"
@@ -1086,28 +1076,13 @@ def cmd_selftest() -> int:
                 and "1 broken links" in compatibility_lint.getvalue(),
             "day folders have navigable indexes": (daily_notes / "index.md").is_file()
                 and f"{dt.date.today().isoformat()}/index.md" in (vault / "notes" / "index.md").read_text(encoding="utf-8"),
-            "script guidance is English and leaves wiki language to the owner":
-                initial_schema.startswith("# Wiki schema\n")
-                and "The template language does not set the wiki content language." in initial_schema
-                and "Capture is not compilation" in HOOK_BLOCK,
-            "project hook and new schema distinguish capture from compilation":
-                "Capture is not compilation" in initial_schema
-                and "sources/YYYY-MM-DD/slug.md" in initial_schema
-                and "stay where they are" in HOOK_BLOCK
-                and "compilation or justified deferral" in HOOK_BLOCK
-                and "capture-only" in HOOK_BLOCK
-                and "read-only" in HOOK_BLOCK,
-            "project hook scopes every documented CLI action": all(
-                f'--vault "{{vault}}" {verb}' in HOOK_BLOCK
-                for verb in ("search", "capture", "page", "add", "index", "lint")
-            ),
+            "init hook routes writes through the skill and the schema": all(
+                phrase in HOOK_BLOCK for phrase in ("second-brain", "{vault}/schema.md", "search"))
+                and "{sb}" not in HOOK_BLOCK and len(HOOK_BLOCK.splitlines()) <= 6,
             "wiki schema and category directories": all((wiki_vault / name).is_dir() for name in
                 ("_raw", "entities", "references", "playbooks"))
-                and all(label in initial_schema for label in (
-                    "_raw/", "sources/YYYY-MM-DD/slug.md", "entities/", "references/", "playbooks/",
-                    "source captures have no lifecycle `status`", "records review separately",
-                    "Existing project files", "`data/`", "## Write for people and agents", "reading views",
-                ))
+                and all(f"`{folder}/`" in initial_schema for folder in (
+                    "_raw", "personal", "entities", "concepts", "references", "topics", "playbooks"))
                 and schema.read_text(encoding="utf-8") == initial_schema + "\nOwner convention.\n"
                 and "schema.md" in (wiki_vault / "index.md").read_text(encoding="utf-8")
                 and schema not in note_files(wiki_vault),
@@ -1225,7 +1200,7 @@ def cmd_selftest() -> int:
             "deprecated status recorded": "status: deprecated" in old.read_text(encoding="utf-8"),
             "verification recorded": rc2v == 0 and "human:test" in final_note.read_text(encoding="utf-8") and "verified:" in final_note.read_text(encoding="utf-8"),
             "verification preserves block mappings": rc2vb == 0 and "human:old" in block_note.read_text(encoding="utf-8") and "human:new" in block_note.read_text(encoding="utf-8"),
-            "custom type supported": rc_t == 0 and parse_note(custom_type, vault)["type"] == "code-graph",
+            "custom type supported": rc_t == 0 and parse_note(custom_type, vault)["type"] == "profile",
             "plain body is stored as written": rc_format == 0 and formatted_body.endswith(long_body.strip()),
             "body-file preserves Markdown": body_file_proc.returncode == 0 and body_file_note is not None
                 and "## Context" in body_file_note.read_text(encoding="utf-8")
@@ -1285,16 +1260,13 @@ def cmd_selftest() -> int:
             "idea through the actual CLI": proc.returncode == 0 and any(vault.glob("notes/*/subprocess-idea-regression*")),
             "supersession links intact": out.count("    broken:") == 1,  # Only the intentionally missing fixture.
             "log uses OKF §9 groups": f"## {dt.date.today().isoformat()}" in (vault / "log.md").read_text(encoding="utf-8"),
-            "log migrates frontmatter": not migrated_log.startswith("---") and "old entry" in migrated_log,
             "verification is visible": "human-verified" in out,
             "log written": (vault / "log.md").exists(),
             "OKF type recorded": parse_note(old, vault)["type"] == "failure",
             "lint finds broken links": rc7 == 1 and "not-there.md" in out,
             "orphans runs": rc8 == 0,
             "dedup finds the pair": rc3b == 0 and rc9 == 0 and "marimo-batch-reporting-as-the-default" in out and "marimo-batch-reporting-copy" in out and "~" in out,
-            "meta_name parser": meta_name({"metaVariables": {"single": {"NAME": {"text": "my_fn"}}}}) == "my_fn",
             "date-only stale_after": date_only is not None and date_only.tzinfo is not None,
-            "relative import": resolve_import("typescript", "./b", "src/a.ts", known) == Path("src/b.ts"),
             "Markdown parser handles labels and excludes non-links": md_links(
                 "[Missing](missing.md) and [A \\[B\\]](node-b.md) "
                 "and [space](<space note.md>) and [web](https://example.com/a).\n"

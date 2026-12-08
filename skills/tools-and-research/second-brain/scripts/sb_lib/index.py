@@ -83,9 +83,6 @@ def render_index(vault: Path, directory: Path, catalog: dict[Path, list[dict]]) 
     title = f"{vault.name} — Knowledge Index" if directory == vault else f"{directory.name} — Index"
     existing = path.read_text(encoding="utf-8", errors="replace") if path.exists() else f"# {title}\n"
     existing = existing.replace("\r\n", "\n").replace("\r", "\n")
-    # Preserve removal of legacy German placeholders during index migration.
-    existing = existing.replace("* [Titel](notes/<slug>.md) - Einzeiler-Claim\n", "")
-    existing = existing.replace("Kuratierte Einstiegszeilen (OKF §8-Form):\n\n", "")
     block = index_block(vault, directory, catalog)
     lines = existing.splitlines(keepends=True)
     visible, _ = _mask_fenced_code(existing)
@@ -126,8 +123,10 @@ def cmd_index(vault: Path) -> int:
             with con:
                 for row in rows:
                     con.execute(
-                        "INSERT INTO notes(path, title, type, tags, relevance, status, stale_after, verified, body, aliases) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (row["path"], row["title"], row["type"], row["tags"], row["relevance"], row["status"], row["stale_after"], row["verified"], row["body"], row["aliases"]),
+                        "INSERT INTO notes(path, title, type, tags, status, stale_after, verified, body, aliases)"
+                        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        tuple(row[key] for key in ("path", "title", "type", "tags", "status",
+                                                   "stale_after", "verified", "body", "aliases")),
                     )
         finally:
             con.close()
@@ -146,8 +145,8 @@ def ranked_rows(con: sqlite3.Connection, query: str, limit: int, show_all: bool,
                 personal: bool = False) -> list[tuple]:
     # One ranking/filter path for interactive search and evaluation; all values are bound.
     return con.execute(
-        "SELECT path, title, type, tags, relevance, status, stale_after, verified,"
-        " snippet(notes, 8, '>>', '<<', '…', 12)"
+        "SELECT path, title, type, tags, status, stale_after, verified,"
+        " snippet(notes, 7, '>>', '<<', '…', 12)"
         " FROM notes WHERE notes MATCH ? AND (? OR status != 'deprecated')"
         " AND (? OR path NOT LIKE 'personal/%') ORDER BY rank LIMIT ?",
         (query, show_all, personal, limit),
@@ -179,7 +178,7 @@ def cmd_search(vault: Path, query: str, limit: int, show_all: bool,
         con.close()
         sys.exit(search_error(exc, vault, raw))
     now = dt.datetime.now(dt.timezone.utc)
-    for path, title, ntype, tags, rel, status, stale_after, verified, snip in rows:
+    for path, title, ntype, tags, status, stale_after, verified, snip in rows:
         stale = ""
         if stale_after:
             inst = parse_instant(stale_after)
@@ -187,7 +186,7 @@ def cmd_search(vault: Path, query: str, limit: int, show_all: bool,
                 stale = " [STALE]"
         # OKF §5.3: the tier keys off the actor kind, not a substring anywhere in the entry.
         trust = "human-verified" if "human" in actor_kinds(verified) else "machine-verified" if verified else ""
-        meta = " ".join(x for x in (ntype, rel, trust, status if status != "stable" else "", tags) if x)
+        meta = " ".join(x for x in (ntype, trust, status if status != "stable" else "", tags) if x)
         print(f"{vault / path}\n    {title}  [{meta}]{stale}\n    …{snip}…")
     if not rows:
         extra = ""

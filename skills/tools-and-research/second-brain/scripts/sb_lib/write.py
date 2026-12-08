@@ -14,7 +14,6 @@ import urllib.parse
 from pathlib import Path
 from .common import (
     ACTOR,
-    CLI_PATH,
     FRONTMATTER_FIELD,
     HOOK_BLOCK,
     PAGE_FOLDERS,
@@ -172,7 +171,7 @@ def cmd_add(vault: Path, args: argparse.Namespace) -> int:
     fm = f"type: {json.dumps(args.type, ensure_ascii=False)}\n"
     if args.status != "stable":
         fm += f"status: {args.status}\n"
-    fm += f"generated: {{ by: {ACTOR}, at: {now_utc()} }}\nrelevance: {args.relevance}\n" + stale_after
+    fm += f"generated: {{ by: {ACTOR}, at: {now_utc()} }}\n" + stale_after
     if tags:
         fm += f"tags: {json.dumps(tags, ensure_ascii=False)}\n"
     if origins:
@@ -442,7 +441,6 @@ def cmd_idea(vault: Path, text: str, args: argparse.Namespace) -> int:
     args.type = "insight"
     args.status = "draft"
     args.body = text
-    args.relevance = getattr(args, "relevance", "low")
     args.supersedes = getattr(args, "supersedes", "")
     args.source = getattr(args, "source", [])
     return cmd_add(vault, args)
@@ -494,5 +492,5 @@ def cmd_init(vault: Path) -> int:
         hook_vault = str(vault)
     print(f"[sb] OKF v0.2 bundle ready: {vault}")
     print("[sb] Add this block to the project's AGENTS.md:\n")
-    print(HOOK_BLOCK.format(vault=hook_vault, sb=str(CLI_PATH)))
+    print(HOOK_BLOCK.format(vault=hook_vault))
     return cmd_index(vault)

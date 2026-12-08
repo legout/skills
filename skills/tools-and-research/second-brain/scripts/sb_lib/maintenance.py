@@ -1,21 +1,15 @@
-"""Bundle validation, graph checks, deduplication, and statistics."""
+"""Bundle validation, graph checks and deduplication."""
 
 from __future__ import annotations
 
 import datetime as dt
-import json
 from itertools import combinations
 import os
-import posixpath
 import re
-import shutil
 import sqlite3
-import subprocess
 import sys
 from pathlib import Path
 from .common import (
-    ACTOR,
-    PATTERNS,
     VALID_STATUS,
     WIKILINK_RE,
     db_path,
@@ -23,11 +17,9 @@ from .common import (
     markdown_outside_code,
     md_links,
     note_files,
-    now_utc,
     parse_instant,
     parse_note,
     resolve_link,
-    write_log,
 )
 from .index import (
     cmd_index,
@@ -49,7 +41,7 @@ def fts_drift(vault: Path) -> bool:
     db = db_path(vault)
     if not db.exists():
         return True
-    columns = ("path", "title", "type", "tags", "relevance", "status", "stale_after", "verified", "body", "aliases")
+    columns = ("path", "title", "type", "tags", "status", "stale_after", "verified", "body", "aliases")
     try:
         con = sqlite3.connect(db)
         try:
@@ -189,153 +181,4 @@ def cmd_dedup(vault: Path, threshold: float) -> int:
             print(f"    {jac:.0%}  {entries[a][0].relative_to(vault)}  ~  {entries[b][0].relative_to(vault)}")
     print(f"[sb] {found} duplicate pair(s) >= {threshold:.0%} similarity "
           "(resolve by supersession, not deletion)")
-    return 0
-
-def find_ast_grep() -> str | None:
-    for binname in ("ast-grep", "sg"):
-        path = shutil.which(binname)
-        if path:
-            return binname
-    return None
-
-def run_pattern(binary: str, pattern: str, lang: str, root: Path) -> list[dict]:
-    cmd = [binary, "run", "-p", pattern, "-l", lang, "--json", str(root)]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120,
-                              check=False)
-    except subprocess.TimeoutExpired:
-        sys.exit(f"[sb] ast-grep timed out for language {lang}")
-    if proc.returncode not in (0, 1):  # ast-grep: 1 means a valid pattern with no matches.
-        sys.exit(f"[sb] ast-grep failed: {proc.stderr.strip()[:300]}")
-    if not proc.stdout.strip():
-        return []
-    try:
-        return json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
-        sys.exit(f"[sb] ast-grep returned invalid JSON: {exc}")
-
-def meta_name(match: dict) -> str:
-    mv = match.get("metaVariables") or {}
-    single = mv.get("single") or {}
-    node = single.get("NAME") or {}
-    if isinstance(node, dict):
-        return str(node.get("text", "?"))
-    return str(match.get("metaName", "?"))
-
-def line_of(match: dict) -> int:
-    try:
-        return int(match["range"]["start"]["line"]) + 1  # 0-based
-    except (KeyError, TypeError, ValueError):
-        return 0
-
-def match_file(root: Path, match: dict) -> str:
-    path = Path(str(match.get("file", "?")))
-    path = path if path.is_absolute() else root / path
-    try:
-        return path.resolve().relative_to(root).as_posix()
-    except ValueError:
-        return str(path)
-
-def resolve_import(lang: str, mod: str, importer: str,
-                   known_files: dict[str, Path]) -> Path | None:
-    mod = mod.strip().strip("'\"")
-    if lang == "python":
-        dots = len(mod) - len(mod.lstrip("."))
-        name = mod[dots:].replace(".", "/")
-        base = posixpath.dirname(importer)
-        for _ in range(max(0, dots - 1)):
-            base = posixpath.dirname(base)
-        rel = posixpath.normpath(posixpath.join(base, name)) if dots else name
-        for cand in (f"{rel}.py", f"{rel}/__init__.py"):
-            hit = known_files.get(cand)
-            if hit:
-                return hit
-    else:
-        base = (posixpath.normpath(posixpath.join(posixpath.dirname(importer), mod))
-                if mod.startswith(".") else mod.rstrip("/"))
-        extensions = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
-        candidates = ((base,) if base.endswith(extensions) else
-                      tuple(f"{base}{ext}" for ext in extensions)
-                      + tuple(f"{base}/index{ext}" for ext in extensions))
-        for cand in candidates:
-            hit = known_files.get(cand)
-            if hit:
-                return hit
-    return None
-
-def cmd_codegraph(vault: Path, root: Path) -> int:
-    """Map code symbols/imports through ast-grep into an OKF concept.
-
-    Supports Python and TS/JS functions, classes and imports. Import resolution
-    uses basename/path heuristics, not a type resolver. LSP cross-references
-    would be a possible future extension if needed.
-    """
-    binary = find_ast_grep()
-    if not binary:
-        sys.exit("[sb] ast-grep not found. Install: npm i -g @ast-grep/cli (or brew install ast-grep)")
-    root = root.resolve()
-    if not root.is_dir():
-        sys.exit(f"[sb] --root is not a directory: {root}")
-    vault = vault.resolve()
-    known: dict[str, Path] = {}
-    extensions = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
-    ignored = {".git", ".venv", "venv", "node_modules", "dist", "build",
-               "coverage", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache"}
-    for directory, dirs, names in os.walk(root):
-        dirs[:] = [name for name in dirs if name not in ignored]
-        base = Path(directory)
-        for name in names:
-            p = base / name
-            if p.suffix in extensions:
-                known[p.relative_to(root).as_posix()] = p
-    sections: list[str] = []
-    for lang, pats in PATTERNS.items():
-        symbols: dict[str, list[str]] = {}
-        imports: dict[str, set[str]] = {}
-        for kind, patterns in pats.items():
-            for pattern in patterns:
-                for m in run_pattern(binary, pattern, lang, root):
-                    f = match_file(root, m)
-                    if kind not in ("import", "from"):
-                        symbols.setdefault(f, []).append(f"{kind} `{meta_name(m)}` (L{line_of(m)})")
-                        continue
-                    mv = (m.get("metaVariables") or {}).get("single", {})
-                    node = mv.get("MOD") or {}
-                    mod = node.get("text") if isinstance(node, dict) else None
-                    if mod:
-                        target = resolve_import(lang, str(mod), f, known)
-                        if target:
-                            # The target is outside the bundle; a link would be broken.
-                            imports.setdefault(f, set()).add(f"`{mod}` -> `{target.relative_to(root)}`")
-                        else:
-                            imports.setdefault(f, set()).add(f"`{mod}` -> (external)")
-        for f in sorted(set(symbols) | set(imports)):
-            lines = [f"## {f}"]
-            lines += [f"- {s}" for s in sorted(symbols.get(f, []))]
-            lines += [f"- import {i}" for i in sorted(imports.get(f, []))]
-            sections.append("\n".join(lines) + "\n")
-    if not sections:
-        print("[sb] No matches; is --root a Python/TS/JS project?")
-        return 1
-    out = vault / "topics" / "code-graph.md"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(
-        f"---\ntype: code-graph\ngenerated: {{ by: {ACTOR}, at: {now_utc()} }}\n"
-        f"resource: {root}\nrelevance: low\n---\n\n# Code-Graph: {root.name}\n\n"
-        + "\n".join(sections),
-        encoding="utf-8",
-    )
-    write_log(vault, "Update", f"code graph updated: {root} — {now_utc()} by {ACTOR}")
-    print(f"[sb] Code graph written: {out}")
-    return cmd_index(vault)
-
-def cmd_stats(vault: Path) -> int:
-    catalog = index_catalog(vault)
-    rows = [row for notes in catalog.values() for row in notes]
-    personal = sum(row["path"].startswith("personal/") for row in rows)
-    print(f"Bundle:      {vault} (OKF v0.2)")
-    print(f"Markdown:    {len(rows)} files ({len(rows) - personal} concepts, {personal} personal)")
-    print(f"Navigation:  {len(catalog)} directory indexes ({len(index_drift(vault, catalog))} drift)")
-    fts = "stale" if fts_drift(vault) else "current"
-    print(f"FTS only:    {db_path(vault)} ({fts})")
     return 0

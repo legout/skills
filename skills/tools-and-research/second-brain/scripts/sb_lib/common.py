@@ -29,8 +29,6 @@ VALID_STATUS = ("draft", "stable", "deprecated")
 
 VALID_TYPES = ("observation", "decision", "insight", "failure", "reference")
 
-VALID_RELEVANCE = ("low", "medium", "high", "critical")
-
 ACTOR = "second-brain/1.0"
 
 LINK_RE = re.compile(
@@ -86,7 +84,7 @@ def connect(vault: Path, target: Path | None = None) -> sqlite3.Connection:
     try:
         con.execute(
             "CREATE VIRTUAL TABLE IF NOT EXISTS notes USING fts5("
-            "path, title, type, tags, relevance, status, stale_after, verified, body, aliases,"
+            "path, title, type, tags, status, stale_after, verified, body, aliases,"
             " tokenize='porter unicode61')"
         )
     except sqlite3.OperationalError as exc:
@@ -164,7 +162,6 @@ def parse_note(path: Path, vault: Path) -> dict:
         "type": ntype,
         "tags": fields.get("tags", ""),
         "aliases": fields.get("aliases", ""),
-        "relevance": fields.get("relevance") or "medium",
         "status": status,
         "stale_after": fields.get("stale_after", ""),
         "verified": _verified_field(fields, meta),
@@ -309,9 +306,6 @@ def write_log(vault: Path, label: str, message: str) -> None:
     if not log.exists():
         log.write_text("# Update Log\n", encoding="utf-8")
     text = log.read_text(encoding="utf-8")
-    # Older CLI versions added frontmatter to log.md. On the first new entry,
-    # migrate it once to the OKF §9 format.
-    text = re.sub(r"^---\s*\n.*?\n---\s*\n?", "", text, count=1, flags=re.S)
     if not text.startswith("# "):
         text = "# Update Log\n\n" + text.lstrip()
     today = dt.date.today().isoformat()
@@ -326,87 +320,35 @@ def write_log(vault: Path, label: str, message: str) -> None:
 
 DEFAULT_SCHEMA = """# Wiki schema
 
-These owner-editable rules govern knowledge placement. `sb init` and `sb index`
-do not replace this file. Read it before ingesting or revising content.
+Owner-editable placement rules for this bundle. `sb init` and `sb index` never
+replace this file; agents read it before writing, and it overrides the
+second-brain skill where they differ. How to capture, compile, revise and cite
+is defined by that skill, not here.
 
 ## Sources and history
 
-- `_raw/`: newly received attachments or downloads that lack an existing
-  permanent project location and need a managed home. Use `--original` plus
-  `--archive-original` to preserve eligible assets here. Existing project files,
-  including files under `data/`, stay at their original paths and are referenced
-  from `sources/`; never archive a duplicate. Reuse known originals.
-  Legacy `raw/` remains supported without migration. Both archives are excluded
-  from knowledge indexes.
-- `personal/`: owner-authored original notes; never change them during ingestion.
-- `sources/YYYY-MM-DD/slug.md`: new dated, append-only source text or
-  explicitly labeled excerpts, with the original URI and, when applicable,
-  a link to a preserved original. Keep the exact capture timestamp in
-  `generated.at`; source captures have no lifecycle `status`, and `verified`
-  records review separately. Leave legacy flat captures in place.
-- `notes/YYYY-MM-DD/slug.md`: new atomic observations, decisions, failures and
-  research drafts, grouped by local creation day. Leave legacy flat notes in
-  place. Correct factual claims by supersession, not silent rewriting.
+- `sources/YYYY-MM-DD/slug.md`: append-only source captures (`sb capture`).
+- `notes/YYYY-MM-DD/slug.md`: dated observations, decisions, failures and drafts.
+- `_raw/`: archived copies of newly received attachments or downloads that have
+  no permanent project location. Existing project files, including `data/`,
+  stay where they are and are referenced from `sources/`.
+- `personal/`: owner-authored notes; agents read them only on request and the
+  CLI never writes there.
+- Legacy flat notes and captures and a legacy `raw/` stay where they are.
 
 ## Maintained wiki
 
 - `entities/`: concrete people, organizations, products, places or projects.
 - `concepts/`: abstract ideas, methods, patterns and mental models.
-- `references/`: current factual lookups, such as API rules, prices or
-  specifications; do not confuse them with an individual source.
-- `topics/`: evolving cross-source thematic syntheses. Do not create another
-  `syntheses/` folder with the same role.
-- `playbooks/`: repeatable procedures, not executable agent skills or commands.
+- `references/`: current factual lookups such as API rules, prices or
+  specifications; not an individual source.
+- `topics/`: evolving cross-source syntheses of a theme.
+- `playbooks/`: repeatable procedures, not executable agent skills.
 
-Search existing pages and aliases before creating a page. Compare new evidence
-with existing claims, retain uncertainty and disagreements, and cite material
-claims inline. Use `sb page` with a complete body for maintained pages; revisions
-require the current hash and a reason. A draft is not verified knowledge.
-`index.md` is navigation, `log.md` is change history, `.history/` preserves prior
-page bytes, and `index.db` is a rebuildable search index.
+## Owner conventions
 
-## Project provenance
-
-Use `origin_projects: ["project-id"]` for the projects where knowledge arose,
-not where it applies. Supply known stable lowercase IDs with repeatable
-`--origin-project` on `add`, `idea`, `capture` and `page`; never use local paths
-or URLs. Tags remain topical. A maintained page preserves existing origins
-and merges explicitly supplied origins from evidence that contributed to its
-claims, not merely from the current editing project. Capture provenance is
-immutable; different origin sets create linked snapshots. Do not create a
-parallel per-project folder schema or bulk-retag existing pages. Provenance
-never changes project/global vault routing.
-
-## Capture and compilation
-
-Capture is not compilation: `add` and `idea` always write to `notes/`; the CLI
-rejects `add -t <page kind>`. The kind passed to `page` selects the maintained
-folder. Confirmations and presentation changes do not each need another note.
-
-At a completed topic block, integrate supported reusable outcomes into suitable
-maintained pages or create one when needed. Name the reason and intended target
-for deferred integration. Preserve notes as history; compilation alone neither
-deprecates them nor verifies their claims. Do not merely move notes, create a
-page per table row or fill every folder. Open questions remain drafts; explicit
-capture-only and read-only requests retain their scope. Report captures,
-compiled pages and deferrals separately. Focus the hot index on current
-maintained pages, not every capture.
-
-## Write for people and agents
-
-- Make authored pages, source summaries and reading views understandable
-  without the original conversation. Introduce the subject, scope and caveats.
-- Use descriptive headings, short paragraphs and purposeful lists or tables.
-  Include only meaningful sections; do not invent facts or template filler.
-- Separate source statements, observations, interpretation, limitations and
-  open questions. Keep evidence and qualifications beside their claims.
-- Preserve meaning, numbers, units, ranges, technical names and identifiers.
-  Readability must neither reduce precision nor conceal uncertainty.
-- Follow the owner's wiki language; preserve metadata structure, stable paths
-  and original quotations. The template language does not set the wiki content language.
-- Keep originals and verbatim captures unchanged. Label derived summaries,
-  translations and reading views and link their evidence. Do not rewrite
-  append-only captures or present their hash as a translated view's hash.
+- Wiki language: follow the language of existing pages unless stated here.
+- Add placement rules, naming, tags or project IDs this bundle should follow.
 """
 
 def ensure_bundle(vault: Path) -> bool:
@@ -517,34 +459,8 @@ def preserved_original(vault: Path, capture: Path, fields: dict[str, str], check
     return None
 
 HOOK_BLOCK = """## Second Brain (project knowledge)
-- Project knowledge belongs in `{vault}` (OKF v0.2 bundle).
-- Before non-trivial work: `uv run {sb} --vault "{vault}" search "<terms>"` (fallback: rg).
-- Read `schema.md`; analyze existing local files in place and compile their supported findings, without copying them. Use `uv run {sb} --vault "{vault}" capture "Title" --source "<URI>" --body-file "<text-file>"` for a useful excerpt/summary; local file sources are hashed. New captures use `sources/YYYY-MM-DD/slug.md` with the exact capture timestamp in `generated.at`; leave legacy flat captures in place. Keep maintained knowledge in `entities/`, `concepts/`, `references/`, `topics/`, `playbooks/`.
-- Only archive newly received/downloaded originals that lack an existing permanent project location and need a managed home: `uv run {sb} --vault "{vault}" capture "Title" --source "<URI>" --body-file "<text-file>" --original "<file>" --archive-original`. Existing project files stay where they are and are referenced from `sources/`; `--original` alone only hashes/references. Reuse preserved originals in `_raw/` or legacy `raw/`; never migrate old files or links implicitly.
-- `uv run {sb} --vault "{vault}" page concept "Title" --body-file "<complete-page>" --expect-sha256 "<hash>" --reason "<reason>"` revises maintained pages; prior bytes remain in `.history/`.
-- Preserve distinct durable facts with `… --vault "{vault}" add "Title" -t decision -b "<decision, why, trade-off, revisit when>" --related notes/YYYY-MM-DD/related.md` (never secrets). New notes use day folders; do not move existing flat notes.
-- Capture is not compilation: `add`/`idea` write to `notes/`; a maintained reference is `page reference`. `page` selects the maintained folder. Do not recapture confirmations of unchanged claims.
-- Normal completion requires compilation or justified deferral after a topic block. Integrate supported reusable outcomes into maintained pages, or state the deferral's reason and target. Report captures, compiled pages and open questions separately; focus the hot index on current maintained pages.
-- Explicit capture-only/open-question requests retain their scope; read-only checks authorize neither writes nor synthesis. Preserve historical notes; compilation is not verification or automatic status promotion.
-- Never silently rewrite factual claims; supersede with `… --vault "{vault}" add "Replacement" --supersedes notes/YYYY-MM-DD/old.md` (bundle-relative path; legacy flat paths also work). Respect status and stale_after during recall.
-- Owner-authored Markdown belongs in `personal/`; read it only on request and leave it unchanged.
-- Follow the owner's wiki language; English skill instructions do not determine content language.
-- Preserve human-curated text outside generated index blocks; `index.db` is FTS only. After manual edits run `uv run {sb} --vault "{vault}" index`; check links and drift with `uv run {sb} --vault "{vault}" lint`.
+- Project knowledge lives in `{vault}/` (OKF bundle). Before non-trivial work, search it with the
+  `second-brain` skill's CLI: `sb.py --vault "{vault}" search "<terms>"`.
+- Load the `second-brain` skill before writing to the bundle; it owns the capture, compile and
+  revision workflow. Read `{vault}/schema.md` for this project's placement rules.
 """
-
-PATTERNS = {
-    "python": {
-        "def": ["def $NAME($$$ARGS): $$$BODY"],
-        "class": ["class $NAME($$$BASES): $$$BODY", "class $NAME: $$$BODY"],
-        "import": ["import $MOD"],
-        "from": ["from $MOD import $$$NAMES"],
-    },
-    "typescript": {
-        "function": ["function $NAME($$$ARGS) { $$$BODY }"],
-        "class": ["class $NAME $$$HERITAGE { $$$BODY }"],
-        "arrow": ["const $NAME = ($$$ARGS) => $$$BODY"],
-        "import": ["import $$$CLAUSES from '$MOD'", 'import $$$CLAUSES from "$MOD"'],
-    },
-}
-
-PATTERNS["javascript"] = PATTERNS["typescript"]

@@ -1,45 +1,9 @@
 #!/usr/bin/env python3
-"""sb.py — second-brain CLI: OKF v0.2 bundle + SQLite FTS5 index.
+"""sb.py — second-brain CLI: OKF v0.2 Markdown bundle plus a rebuildable SQLite FTS5 index.
 
-Stdlib only (codegraph shells out to ast-grep if installed). The bundle
-(default ~/second-brain) is the source of truth and a valid Open Knowledge
-Format v0.2 bundle. Human-readable directory indexes and index.db are
-separate materialized views; `sb index` rebuilds both, and index.db contains FTS only.
-
-OKF v0.2 mapping:
-  notes/, sources/, concepts/, entities/, references/, topics/, playbooks/ -> OKF concepts
-  personal/**/*.md         -> handwritten source documents (type optional)
-  _raw/**, legacy raw/**  -> acquired original assets, not indexed as concepts
-  index.md / log.md / schema.md -> navigation, history and owner conventions, not FTS
-  type: <value>            -> OKF type (free-form, not centrally registered)
-  status/stale_after/verified/generated/sources -> OKF lifecycle/trust/provenance
-
-Claim updates are supersessions, never silent rewrites:
-  sb add "New title" --supersedes notes/2026-01-01/old.md ...
-
-Usage:
-  sb [--vault PATH] init              create OKF bundle + print AGENTS.md hook
-  sb [--vault PATH] index | rebuild   rebuild Markdown directory indexes + FTS5
-  sb [--vault PATH] search QUERY [-n N] [--all]
-  sb [--vault PATH] eval CASES.jsonl   measure current FTS5 ranking (read-only)
-  sb [--vault PATH] add "Title" [-t TYPE] [-g TAGS] [-r RELEVANCE] [-b BODY | --body-file FILE]
-                      [--related PATH]... [--status draft] [--supersedes PATH] [--source URL]...
-                      (TYPE is free-form per OKF §4.1; common: observation/decision/insight/failure/reference)
-  sb [--vault PATH] page concept|entity|reference|topic|playbook "Title" --body-file FILE
-                       [--source URL]... [--related PATH]...
-                       [--expect-sha256 HASH --reason TEXT]  create/revise a canonical wiki page
-  sb [--vault PATH] capture "Title" --source URL --body-file FILE [--original FILE]
-                             [--archive-original] [--scope full|excerpt]
-  sb [--vault PATH] verify PATH --by KIND:ID   record OKF verification (human:<id> only after human review)
-  sb [--vault PATH] idea "Text"       quick-capture as draft insight
-  sb [--vault PATH] lint [--fix]      links, index/FTS drift + OKF/health report
-  sb [--vault PATH] orphans           concepts without semantic Markdown inbound links
-  sb [--vault PATH] dedup [-t 0.75]   near-duplicate concept pairs
-  sb [--vault PATH] codegraph [--root DIR]  symbol/import map via ast-grep
-  sb [--vault PATH] stats             bundle + index statistics
-  sb selftest                         round-trip checks in a temp bundle
-
-Keep the adjacent sb_lib/ package with this entry point when distributing the skill.
+Stdlib only. Markdown is the source of truth; directory index.md blocks and
+index.db are generated views that `index` rebuilds. Run `sb.py <command> --help`
+for flags. Keep the adjacent sb_lib/ package with this entry point.
 """
 
 from __future__ import annotations
@@ -50,7 +14,6 @@ from pathlib import Path
 
 from sb_lib.common import (
     PAGE_FOLDERS,
-    VALID_RELEVANCE,
     VALID_STATUS,
     VALID_TYPES,
     is_bundle,
@@ -72,16 +35,14 @@ from sb_lib.write import (
     cmd_verify,
 )
 from sb_lib.maintenance import (
-    cmd_codegraph,
     cmd_dedup,
     cmd_lint,
     cmd_orphans,
-    cmd_stats,
 )
 from sb_lib.selftest import cmd_selftest
 
 
-WRITERS = {"init", "index", "rebuild", "add", "idea", "page", "capture", "verify", "codegraph"}
+WRITERS = {"init", "index", "add", "idea", "page", "capture", "verify"}
 
 
 def main() -> int:
@@ -96,7 +57,6 @@ def main() -> int:
     sub.add_parser = lambda *a, **kw: add_parser(*a, parents=[vault_flag], **kw)
     sub.add_parser("init", help="create an OKF bundle and print the AGENTS.md hook")
     sub.add_parser("index", help="rebuild Markdown directory indexes and the FTS5 index")
-    sub.add_parser("rebuild", help="alias for index (complete rebuild)")
     sp = sub.add_parser("search", help="full-text search; plain terms match any word, best first")
     sp.add_argument("query")
     sp.add_argument("-n", "--limit", type=int, default=5)
@@ -112,7 +72,6 @@ def main() -> int:
                         help=f"free-form OKF type (OKF §4.1); common: {', '.join(VALID_TYPES)}; "
                              "page kinds are rejected (use `page`)")
     ap_add.add_argument("-g", "--tags", default="")
-    ap_add.add_argument("-r", "--relevance", default="medium", choices=VALID_RELEVANCE)
     body_input = ap_add.add_mutually_exclusive_group()
     body_input.add_argument("-b", "--body", default="")
     body_input.add_argument("--body-file", help="Markdown fragment file, or '-' to read stdin")
@@ -156,9 +115,6 @@ def main() -> int:
     sub.add_parser("orphans", help="concepts without inbound links")
     ap_dd = sub.add_parser("dedup", help="find near-duplicate pairs")
     ap_dd.add_argument("-t", "--threshold", type=float, default=0.75)
-    ap_cg = sub.add_parser("codegraph", help="symbol/import graph through ast-grep as an OKF concept")
-    ap_cg.add_argument("--root", default=".", help="code project root")
-    sub.add_parser("stats", help="bundle and index statistics")
     sub.add_parser("selftest", help="round-trip checks in a temporary bundle")
     for writer in (ap_add, ap_page, ap_capture, ap_idea):
         writer.add_argument("--origin-project", action="append", default=[],
@@ -179,7 +135,6 @@ def main() -> int:
     handler = {
         "init": lambda: cmd_init(vault),
         "index": lambda: cmd_index(vault),
-        "rebuild": lambda: cmd_index(vault),
         "search": lambda: cmd_search(vault, args.query, args.limit, args.all, args.fts, args.personal),
         "eval": lambda: cmd_eval(vault, Path(args.cases).expanduser()),
         "add": lambda: cmd_add(vault, args),
@@ -190,8 +145,6 @@ def main() -> int:
         "lint": lambda: cmd_lint(vault, args.fix),
         "orphans": lambda: cmd_orphans(vault),
         "dedup": lambda: cmd_dedup(vault, args.threshold),
-        "codegraph": lambda: cmd_codegraph(vault, Path(args.root).expanduser()),
-        "stats": lambda: cmd_stats(vault),
     }[args.cmd]
     if getattr(args, "body_file", None) is not None:
         # Read input before taking the lock so a slow stdin cannot block other sessions.
