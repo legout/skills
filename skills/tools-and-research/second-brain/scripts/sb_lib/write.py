@@ -486,11 +486,14 @@ def cmd_init(vault: Path) -> int:
     """Create missing OKF bundle structure and print the AGENTS.md hook."""
     vault = vault.resolve()
     ensure_bundle(vault)
+    print(f"[sb] OKF v0.2 bundle ready: {vault}")
     try:
         hook_vault = vault.relative_to(Path.cwd().resolve()).as_posix()
     except ValueError:
-        hook_vault = str(vault)
-    print(f"[sb] OKF v0.2 bundle ready: {vault}")
-    print("[sb] Add this block to the project's AGENTS.md:\n")
-    print(HOOK_BLOCK.format(vault=hook_vault))
+        # A bundle outside the project (e.g. the global one) needs no project hook;
+        # an absolute path would not survive another checkout or machine.
+        print("[sb] Bundle is outside the current directory; no project AGENTS.md hook printed.")
+    else:
+        print("[sb] Add this block to the project's AGENTS.md:\n")
+        print(HOOK_BLOCK.format(vault=hook_vault))
     return cmd_index(vault)

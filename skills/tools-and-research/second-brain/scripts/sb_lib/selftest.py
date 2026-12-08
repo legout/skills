@@ -18,7 +18,6 @@ import urllib.parse
 from pathlib import Path
 from .common import (
     CLI_PATH,
-    HOOK_BLOCK,
     RESERVED,
     _capture_fields,
     db_path,
@@ -194,11 +193,20 @@ def integrity_checks() -> dict[str, bool]:
         block.write_text('---\ntype: concept\naliases:\n  - blockalias\n---\n# Block\n\nA fact.\n')
         con = sqlite3.connect(vault / "index.db")
         con.execute("DROP TABLE notes")
-        con.execute("CREATE VIRTUAL TABLE notes USING fts5(path,title,type,tags,status,stale_after,verified,body)")
+        con.execute("CREATE VIRTUAL TABLE notes USING fts5(path,title,type,tags,relevance,status,"
+                    "stale_after,verified,body,aliases)")
+        for note in note_files(vault):  # Current content, older layout.
+            row = parse_note(note, vault)
+            con.execute("INSERT INTO notes VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (row["path"], row["title"], row["type"], row["tags"], "medium", row["status"],
+                         row["stale_after"], row["verified"], row["body"], row["aliases"]))
+        con.commit()
         con.close()
         legacy_drift = run("lint")
+        legacy_search = run("search", "fact")
         rebuilt = run("index")
-        alias_ok = rebuilt.returncode == 0 and "FTS drift" in legacy_drift.stdout
+        alias_ok = (rebuilt.returncode == 0 and "FTS drift" in legacy_drift.stdout
+                    and legacy_search.returncode != 0 and "older layout" in legacy_search.stderr)
         for term, expected in (("inlinealias", inline), ("blockalias", block)):
             result = run("search", term)
             alias_ok &= result.returncode == 0 and str(expected) in result.stdout
@@ -210,6 +218,21 @@ def integrity_checks() -> dict[str, bool]:
         return {"write commands preserve protected originals": all(protected),
                 "page revisions preserve owner metadata and reset verification": bool(metadata_ok),
                 "rebuilt indexes retrieve inline and block aliases": bool(alias_ok)}
+
+
+def init_hook_check(root: Path) -> bool:
+    """The emitted hook names the project-relative bundle, never an absolute path or a bare command."""
+    project = root / "hook-project"
+    project.mkdir()
+    inside = subprocess.run([sys.executable, str(CLI_PATH), "--vault", "knowledge", "init"],
+                            cwd=project, text=True, capture_output=True)
+    outside = subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(root / "elsewhere"), "init"],
+                             cwd=project, text=True, capture_output=True)
+    hook = inside.stdout.split("AGENTS.md:", 1)[-1].split("[sb] ", 1)[0]
+    return (inside.returncode == outside.returncode == 0
+            and "`knowledge/schema.md`" in hook and "second-brain" in hook
+            and "/" + root.name not in hook and "sb.py" not in hook
+            and "AGENTS.md:" not in outside.stdout and "no project AGENTS.md hook" in outside.stdout)
 
 
 def audit_checks() -> dict[str, bool]:
@@ -1082,9 +1105,7 @@ def cmd_selftest() -> int:
                 and "1 broken links" in compatibility_lint.getvalue(),
             "day folders have navigable indexes": (daily_notes / "index.md").is_file()
                 and f"{dt.date.today().isoformat()}/index.md" in (vault / "notes" / "index.md").read_text(encoding="utf-8"),
-            "init hook routes writes through the skill and the schema": all(
-                phrase in HOOK_BLOCK for phrase in ("second-brain", "{vault}/schema.md", "search"))
-                and "{sb}" not in HOOK_BLOCK and len(HOOK_BLOCK.splitlines()) <= 6,
+            "init prints a portable project hook": init_hook_check(Path(td)),
             "wiki schema and category directories": all((wiki_vault / name).is_dir() for name in
                 ("_raw", "entities", "references", "playbooks"))
                 and all(f"`{folder}/`" in initial_schema for folder in (

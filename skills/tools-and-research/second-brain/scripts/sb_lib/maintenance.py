@@ -10,8 +10,10 @@ import sqlite3
 import sys
 from pathlib import Path
 from .common import (
+    FTS_COLUMNS,
     VALID_STATUS,
     WIKILINK_RE,
+    fts_layout,
     db_path,
     is_personal,
     markdown_outside_code,
@@ -41,10 +43,12 @@ def fts_drift(vault: Path) -> bool:
     db = db_path(vault)
     if not db.exists():
         return True
-    columns = ("path", "title", "type", "tags", "status", "stale_after", "verified", "body", "aliases")
+    columns = FTS_COLUMNS
     try:
         con = sqlite3.connect(db)
         try:
+            if fts_layout(con) != FTS_COLUMNS:
+                return True  # An older layout, e.g. with a relevance column, needs a rebuild.
             indexed = {row[0]: tuple(row[1:]) for row in con.execute(
                 "SELECT " + ", ".join(columns) + " FROM notes"
             )}

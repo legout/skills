@@ -6,7 +6,7 @@
 uv run <skill-dir>/scripts/sb.py --vault knowledge init
 ```
 
-`init` creates the bundle structure, a `schema.md` for the owner's rules and the indexes, and prints a short project `AGENTS.md` hook. It never rewrites an existing schema or migrates documents.
+`init` creates the bundle structure, a `schema.md` for the owner's rules and the indexes; for a bundle inside the current project it prints a short `AGENTS.md` hook to add by hand. It never rewrites an existing schema or migrates documents. An existing vault needs one authorized `index` run after a CLI upgrade that changes the index layout; `search` and `lint` say so.
 
 ## Structural checks are not compilation
 

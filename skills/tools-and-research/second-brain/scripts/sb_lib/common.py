@@ -18,6 +18,12 @@ from pathlib import Path
 
 DB_NAME = "index.db"
 
+# One FTS layout for create, insert, select and drift checks.
+FTS_COLUMNS = ("path", "title", "type", "tags", "status", "stale_after", "verified", "body", "aliases")
+
+def fts_layout(con: sqlite3.Connection) -> tuple[str, ...]:
+    return tuple(row[1] for row in con.execute("PRAGMA table_info(notes)"))
+
 RESERVED = {"index.md", "log.md", "schema.md"}
 
 PAGE_FOLDERS = {
@@ -84,8 +90,7 @@ def connect(vault: Path, target: Path | None = None) -> sqlite3.Connection:
     try:
         con.execute(
             "CREATE VIRTUAL TABLE IF NOT EXISTS notes USING fts5("
-            "path, title, type, tags, status, stale_after, verified, body, aliases,"
-            " tokenize='porter unicode61')"
+            + ", ".join(FTS_COLUMNS) + ", tokenize='porter unicode61')"
         )
     except sqlite3.OperationalError as exc:
         con.close()
@@ -306,16 +311,21 @@ def write_log(vault: Path, label: str, message: str) -> None:
     if not log.exists():
         log.write_text("# Update Log\n", encoding="utf-8")
     text = log.read_text(encoding="utf-8")
-    if not text.startswith("# "):
-        text = "# Update Log\n\n" + text.lstrip()
+    # Owner frontmatter and preamble stay as they are; entries go below the first H1.
+    front = re.match(r"^---\s*\n.*?\n---\s*\n", text, re.S)
+    head_end = front.end() if front else 0
+    heading = re.compile(r"^# .*\n", re.M).search(text, head_end)
+    if heading is None:
+        text = text[:head_end] + "# Update Log\n\n" + text[head_end:].lstrip()
+        insert_at = head_end + len("# Update Log\n")
+    else:
+        insert_at = heading.end()
     today = dt.date.today().isoformat()
     line = f"* **{label}**: {message}"
     if f"## {today}\n" in text:
         text = text.replace(f"## {today}\n", f"## {today}\n{line}\n", 1)
     else:
-        m = re.match(r"^(# .*\n)", text)
-        head = m.group(1) if m else ""
-        text = head + f"\n## {today}\n{line}\n" + text[len(head):]
+        text = text[:insert_at] + f"\n## {today}\n{line}\n" + text[insert_at:]
     log.write_text(text, encoding="utf-8")
 
 DEFAULT_SCHEMA = """# Wiki schema
@@ -459,8 +469,8 @@ def preserved_original(vault: Path, capture: Path, fields: dict[str, str], check
     return None
 
 HOOK_BLOCK = """## Second Brain (project knowledge)
-- Project knowledge lives in `{vault}/` (OKF bundle). Before non-trivial work, search it with the
-  `second-brain` skill's CLI: `sb.py --vault "{vault}" search "<terms>"`.
+- Project knowledge lives in `{vault}/`. Before non-trivial work, recall from it with the
+  `second-brain` skill (its `search` command with `--vault {vault}`, run from the project root).
 - Load the `second-brain` skill before writing to the bundle; it owns the capture, compile and
   revision workflow. Read `{vault}/schema.md` for this project's placement rules.
 """

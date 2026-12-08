@@ -13,8 +13,10 @@ import urllib.parse
 from pathlib import Path
 from .common import (
     INDEX_END,
+    FTS_COLUMNS,
     INDEX_START,
     actor_kinds,
+    fts_layout,
     PAGE_FOLDERS,
     _mask_fenced_code,
     atomic_write_text,
@@ -123,10 +125,8 @@ def cmd_index(vault: Path) -> int:
             with con:
                 for row in rows:
                     con.execute(
-                        "INSERT INTO notes(path, title, type, tags, status, stale_after, verified, body, aliases)"
-                        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        tuple(row[key] for key in ("path", "title", "type", "tags", "status",
-                                                   "stale_after", "verified", "body", "aliases")),
+                        f"INSERT INTO notes({', '.join(FTS_COLUMNS)}) VALUES({', '.join('?' * len(FTS_COLUMNS))})",
+                        tuple(row[key] for key in FTS_COLUMNS),
                     )
         finally:
             con.close()
@@ -172,6 +172,10 @@ def cmd_search(vault: Path, query: str, limit: int, show_all: bool,
         print(f"[sb] No search index yet; an authorized `index` run creates it. Meanwhile: {grep_hint(vault, query)}")
         return 1
     con = sqlite3.connect(db)
+    if fts_layout(con) != FTS_COLUMNS:
+        con.close()
+        sys.exit("[sb] index.db has an older layout; an authorized `index` run rebuilds it. "
+                 f"Meanwhile: {grep_hint(vault, query)}")
     match = fts_query(query, raw)
     try:
         rows = ranked_rows(con, match, limit, show_all, personal)
@@ -203,7 +207,8 @@ def cmd_search(vault: Path, query: str, limit: int, show_all: bool,
         newer = [p for p in note_files(vault) if p.stat().st_mtime_ns > db.stat().st_mtime_ns]
         if newer:
             print(f"[sb] index.db is older than {len(newer)} Markdown file(s); an authorized "
-                  f"`index` run refreshes it. Meanwhile: {grep_hint(vault, query)}")
+                  "`index` run refreshes it.")
+        print(f"[sb] Exact-text fallback: {grep_hint(vault, query)}")
         return 1
     con.close()
     return 0
@@ -239,6 +244,8 @@ def cmd_eval(vault: Path, cases_file: Path) -> int:
     try:
         con = sqlite3.connect(f"file:{urllib.parse.quote(str(db.resolve()))}?mode=ro", uri=True)
         try:
+            if fts_layout(con) != FTS_COLUMNS:
+                sys.exit("[sb] eval: index.db has an older layout; an authorized `index` run rebuilds it")
             for line_no, query, gold in cases:
                 try:
                     paths = [row[0] for row in ranked_rows(con, fts_query(query, False), 10, False)]

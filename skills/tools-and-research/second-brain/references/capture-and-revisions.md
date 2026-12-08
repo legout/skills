@@ -2,14 +2,14 @@
 
 ## Read and preserve evidence
 
-The CLI neither fetches URLs nor extracts PDF/Office text: read the original with the right tool first. Read `personal/` files only when the owner asks; the CLI never writes there. Never store secrets in text, archived originals or metadata. A generated summary is not the original source.
+The CLI neither fetches URLs nor extracts PDF/Office text: read the original with the right tool first. Read `personal/` files only when the owner asks. Never store secrets in text, archived originals or metadata. A generated summary is not the original source.
 
 ```bash
 uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Existing document" \
   --source file:///path/to/project/document.pdf --body-file /path/to/excerpt.md --scope excerpt
 ```
 
-A `file://` source is hashed and linked in place. The hash identifies the observed version; it does not preserve the bytes. When old local versions matter, rely on the owner's backup or version control.
+Existing project files, including files under `data/`, stay where they are: a `file://` source is hashed and linked in place. The hash identifies the observed version; it does not preserve the bytes. When old local versions matter, rely on the owner's backup or version control.
 
 ## Archive newly acquired originals
 
@@ -23,16 +23,16 @@ uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Downloaded paper" \
 
 ## Honest scope
 
-- Repeating an identical `capture` returns the existing snapshot; any change creates a linked new one. Hashes identify what was captured; they do not prove authenticity, completeness or present availability.
-- `--scope excerpt` is the default; pass `full` only for complete text. For a URL you have not read, write a labeled draft pointer with `add --status draft`, never a capture.
+- A capture with the same source URI, text, scope, original bytes and origin projects returns the existing snapshot; a change to any of them creates a linked new one. Hashes identify what was captured; they do not prove authenticity, completeness or present availability.
+- `--scope excerpt` is the default; pass `full` only for complete text. Older captures without `capture_scope` have unknown scope; never treat them as complete. For a URL you have not read, write a labeled draft pointer with `add --status draft`, never a capture.
 - `sources/` records what one source says; maintained pages hold the current source-grounded synthesis. Compare supporting, narrowing and contradicting material before compiling, and keep provenance beside each material claim.
 
 ## Revise the right surface
 
 - **Atomic claim:** `add --supersedes <note>`; the old note stays readable as `deprecated`. Compiling a note into a page is no reason to deprecate it.
-- **Maintained page:** `page` with the complete body, `--expect-sha256` and `--reason`. The CLI keeps status, evidence and owner metadata unless you change them, archives the prior bytes in `.history/`, logs the reason and resets verification. It refuses slug-changing retitles.
+- **Maintained page:** `page` with the complete body, every `--related`/`--source` it should keep, `--expect-sha256` and `--reason`. The CLI refuses a revision that drops evidence (unless `--drop-evidence`) or changes nothing; it keeps the status and owner metadata unless you change them, archives the prior bytes in `.history/`, logs the reason, resets verification and refuses slug-changing retitles.
 - **Source capture:** never revised; record review with `verify` instead.
 
 ## Status and verification
 
-Uncertain or contested content stays `draft`; promotion to `stable` is an explicit choice. Record `verify --by human:<id>` only after a real human review, otherwise `agent:<id>`. Date time-sensitive observations and recheck them before reuse.
+Uncertain or contested content stays `draft`; compiling is not verification, so promote to `--status stable` only as an explicit choice. Record `verify --by human:<id>` only after a real human review, otherwise `agent:<id>`. Date time-sensitive observations and recheck them before reuse.
