@@ -67,15 +67,15 @@ Capture may happen during discussion; the checkpoint catches omissions. Its resu
 
 ## Execution readiness
 
-Before dispatching an implementer, verify: an approved behavioral source (or the bounded-change equivalent below), the capture-checkpoint result, requirement coverage, unresolved decisions, prerequisite evidence, owned surfaces, assigned validation, and execution authority.
+Before dispatch, match the approved goal to its evidence and confirm the capture checkpoint and execution authority. Resolve material decisions first; check prerequisites and ownership where work depends on them.
 
 Research alone, a draft specification, an ADR without behavioral acceptance, or a materially changed unapproved source cannot satisfy readiness. Report the specific missing prerequisite and route the work back to the skill that owns it. A material behavior, interface, or scope change invalidates the readiness of affected tasks until source and decomposition are reconciled and approved; unaffected tasks need no reapproval, and cosmetic edits need no new behavioral approval. This contract adds planning readiness on top of existing baseline, clean-worktree, independent-review, and integration checks; it replaces none of them.
 
 ## Work size and decomposition
 
-- An understood bounded change may proceed from an explicitly approved issue or short design with acceptance criteria, without a separate specification and plan. The capture checkpoint still applies proportionately.
-- Substantial work uses a linked behavioral source and the smallest execution map that exposes dependencies, ownership, requirement coverage, and global validation. Each task names its source criteria, owned surfaces, consumed and produced interfaces, prerequisites, test obligation, completion evidence, and non-goals, so a fresh implementer can execute it without accumulated chat.
-- A small feature keeps its tasks in one compact plan. When tracker coordination is required, tickets own the canonical task bodies and a thin overview links to them; never maintain duplicate editable task definitions. Sequential work uses bounded tasks with shared context in the linked source, not duplicated full plans.
+- For a bounded change, one approved issue or short design is the handoff: **Goal** (who can do what, or what state changes), **evidence** (how to observe it and what independently establishes the expected result), **boundary** (non-goals and guarantees that must still hold). No separate spec or plan. The capture checkpoint still applies proportionately.
+- For substantial work, link goals to approved criteria. Pin files, interfaces, owners and order only where coordination, a binding contract, risk or the project's executor requires them.
+- When coordination requires tickets, they own the goal descriptions. Link to them instead of maintaining two editable copies.
 - Parallel execution requires satisfied dependencies, stable consumed interfaces, and non-conflicting ownership. Distinct ticket files alone do not justify parallel writers. Contract-defining tasks are accepted before dependent tasks consume them.
 
 ## Installation and missing-contract behavior

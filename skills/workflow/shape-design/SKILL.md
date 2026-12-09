@@ -15,13 +15,13 @@ Classify the request before implementation. Load the [`planning-contract`](../pl
 - **Bounded:** change an existing, understood flow with a short in-chat design.
 - **Architectural:** create or reshape modules, interfaces, cross-cutting behavior, or behavior with many interacting rules; produce a written specification with observable acceptance examples.
 
-When unsure, take the heavier path. Hidden complexity upgrades the path.
+Choose the lightest path that can settle the goal safely. Escalate for a concrete consequence, such as a changed public contract or irreversible migration, not for uncertainty or file count alone.
 
 ## Shared intake
 
 1. Read project instructions, relevant files, recent changes, and any established context map or decision records.
-2. Separate facts the agent can inspect from decisions the user owns.
-3. Model dependent choices as a decision tree. Ask each round's full frontier, with a recommendation for every question; defer questions whose prerequisites remain open.
+2. Resolve factual questions from the repo first.
+3. Ask the owner only about decisions that change the outcome, scope or risk; give a recommendation.
 4. Challenge ambiguous domain terms with concrete scenarios. Invoke `domain-modeling` only when actively changing the glossary or recording an ADR.
 5. State non-goals and observable success criteria.
 
@@ -39,7 +39,7 @@ Present the question and cheapest valid probe in 2–3 sentences, then get appro
 
 ## Bounded change
 
-Ask only material questions. Present a short design covering behavior, files, error cases, and tests. Obtain explicit approval before mutation. An explicitly approved bounded design is the bounded-change equivalent of an approved behavioral source; run the capture checkpoint proportionately. Then hand the approved in-chat design on: in a Foreman project (`.foreman/profile` exists) to the Foreman (`/factory-job` for one bounded change, `/to-issues` for a plan); otherwise ask the owner how to execute it. Do not implement it here.
+Use the bounded handoff in `planning-contract`: show one observable example and what is out of scope. An issue that already has the owner's approval for that outcome needs no second design. Run the capture checkpoint proportionately; do not mutate without explicit approval. Hand the approved source on: in a Foreman project (`.foreman/profile` exists) to the Foreman (`/factory-job` for one bounded change, `/to-issues` for a plan); otherwise ask the owner how to execute it. Do not implement it here.
 
 ## Architectural change
 
