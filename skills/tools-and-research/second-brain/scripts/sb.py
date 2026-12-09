@@ -25,24 +25,25 @@ from sb_lib.index import (
     cmd_index,
     cmd_search,
 )
-from sb_lib.write import (
-    read_body,
-    cmd_add,
-    cmd_capture,
-    cmd_idea,
-    cmd_init,
-    cmd_page,
-    cmd_verify,
-)
 from sb_lib.maintenance import (
     cmd_dedup,
     cmd_lint,
     cmd_orphans,
 )
 from sb_lib.selftest import cmd_selftest
+from sb_lib.write import (
+    cmd_add,
+    cmd_capture,
+    cmd_idea,
+    cmd_init,
+    cmd_page,
+    cmd_retract,
+    cmd_verify,
+    read_body,
+    read_retract_value,
+)
 
-
-WRITERS = {"init", "index", "add", "idea", "page", "capture", "verify"}
+WRITERS = {"init", "index", "add", "idea", "page", "capture", "verify", "retract"}
 
 
 def main() -> int:
@@ -112,10 +113,15 @@ def main() -> int:
                       help="reviewer actor: human:<id> only after a real human review, else agent:<id>")
     ap_lint = sub.add_parser("lint", help="broken links and OKF/health report; exits 1 on structural defects")
     ap_lint.add_argument("--fix", action="store_true", help="rebuild generated indexes and FTS only")
-    sub.add_parser("orphans", help="concepts without inbound links")
+    sub.add_parser("orphans", help="files without inbound links; uncited captures listed first")
     ap_dd = sub.add_parser("dedup", help="find near-duplicate pairs")
     ap_dd.add_argument("-t", "--threshold", type=float, default=0.75)
     sub.add_parser("selftest", help="round-trip checks in a temporary bundle")
+    ap_retract = sub.add_parser("retract", help="remove a value from every bundle text file; the value comes "
+                                                "from stdin or a hidden prompt, never an argument")
+    ap_retract.add_argument("--apply", action="store_true",
+                            help="rewrite the files with [RETRACTED], log it, rebuild the index and recheck; "
+                                 "without it only report")
     for writer in (ap_add, ap_page, ap_capture, ap_idea):
         writer.add_argument("--origin-project", action="append", default=[],
                             help="origin project ID, not applicability or vault scope (repeatable)")
@@ -145,10 +151,13 @@ def main() -> int:
         "lint": lambda: cmd_lint(vault, args.fix),
         "orphans": lambda: cmd_orphans(vault),
         "dedup": lambda: cmd_dedup(vault, args.threshold),
+        "retract": lambda: cmd_retract(vault, args.retract_value, args.apply),
     }[args.cmd]
     if getattr(args, "body_file", None) is not None:
         # Read input before taking the lock so a slow stdin cannot block other sessions.
         args.body_text = read_body(args.body_file)
+    if args.cmd == "retract":
+        args.retract_value = read_retract_value()  # Same reason: read stdin before the lock.
     if args.cmd in WRITERS or args.cmd == "lint" and args.fix:
         vault.mkdir(parents=True, exist_ok=True)
         with vault_lock(vault):

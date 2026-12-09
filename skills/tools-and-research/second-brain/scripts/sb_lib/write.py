@@ -12,6 +12,7 @@ import shutil
 import sys
 import urllib.parse
 from pathlib import Path
+
 from .common import (
     ACTOR,
     FRONTMATTER_FIELD,
@@ -19,17 +20,18 @@ from .common import (
     PAGE_FOLDERS,
     RESERVED,
     VALID_STATUS,
+    WIKILINK_RE,
     _capture_fields,
+    atomic_write_bytes,
     atomic_write_text,
-    dated_path,
-    deprecate,
+    bundle_path,
     create_bundle,
+    dated_path,
+    db_path,
+    deprecate,
     file_sha256,
     format_markdown_body,
     markdown_link,
-    WIKILINK_RE,
-    bundle_path,
-    strip_flow_comment,
     markdown_outside_code,
     md_links,
     now_utc,
@@ -40,11 +42,16 @@ from .common import (
     resolve_link,
     slugify,
     source_link,
+    strip_flow_comment,
     write_log,
 )
 from .index import (
     cmd_index,
 )
+from .maintenance import (
+    uncited_captures,
+)
+
 
 def mutable_note(vault: Path, rel: str, *, allow_source: bool = False) -> Path:
     target = bundle_path(vault, rel)
@@ -342,6 +349,14 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
     print(f"[sb] wiki page: {page}")
     return cmd_index(vault)
 
+def pending_capture_note(vault: Path) -> str:
+    """Capture is not integration: say how many captures nothing cites yet."""
+    pending = len(uncited_captures(vault))
+    if not pending:
+        return ""
+    return (f"\n[sb] {pending} capture(s) in this bundle are not cited by any note or page; "
+            "compile supported findings or defer explicitly")
+
 def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
     """Keep supplied source text as an immutable, repeat-safe Markdown snapshot."""
     vault = vault.resolve()
@@ -393,7 +408,7 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
                 and meta.get("original_sha256", "") == original_hash
                 and set(meta.get("origin_projects", "").split(", ") if meta.get("origin_projects") else []) == set(origins)
                 and (not archive_original or preserved_original(vault, path, meta, original_hash) is not None)):
-            print(f"[sb] existing capture: {path}")
+            print(f"[sb] existing capture: {path}{pending_capture_note(vault)}")
             return 0
     snapshot = dated_path(vault, "sources", title, dt.date.today().isoformat())
     try:
@@ -436,7 +451,7 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
     except OSError as exc:
         sys.exit(f"[sb] capture: cannot create snapshot: {exc}")
     write_log(vault, "Source capture", f"`{snapshot.relative_to(vault)}` from {args.source}")
-    print(f"[sb] captured: {snapshot}")
+    print(f"[sb] captured: {snapshot}{pending_capture_note(vault)}")
     return cmd_index(vault)
 
 def cmd_idea(vault: Path, text: str, args: argparse.Namespace) -> int:
@@ -485,6 +500,110 @@ def cmd_verify(vault: Path, rel: str, by: str) -> int:
     write_log(vault, "Update", f"verified `{target.relative_to(vault)}` by {by} — {now_utc()}")
     print(f"[sb] verified: {rel} (by {by})")
     return cmd_index(vault)
+
+RETRACTED = b"[RETRACTED]"
+
+def read_retract_value() -> str:
+    """The value to remove: stdin, or a hidden prompt in a terminal; never an argument."""
+    if sys.stdin.isatty():
+        import getpass
+        value = getpass.getpass("Value to retract (not echoed): ")
+    else:
+        try:
+            value = sys.stdin.buffer.read().decode("utf-8")
+        except UnicodeDecodeError:
+            sys.exit("[sb] retract: input is not valid UTF-8")
+    # A pipe or echo appends one line ending; it is not part of the value.
+    for ending in (chr(13) + chr(10), chr(10)):
+        if value.endswith(ending):
+            value = value[: -len(ending)]
+            break
+    if not value.strip() or value != value.strip():
+        sys.exit("[sb] retract: value must be nonempty and without surrounding whitespace")
+    return value
+
+def retract_scan(vault: Path, value: str) -> tuple[dict, dict, list, list]:
+    """(text file -> count, text file -> rewritten bytes, untouched files, path names) holding the value.
+
+    Untouched files are binaries and symlinks leaving the bundle. Matched forms: the exact text,
+    its JSON string escape (frontmatter) and its percent-encoding (links).
+    shortcut: base64 and hex forms are not matched; upgrade when a real case needs them.
+    """
+    needles = list(dict.fromkeys([
+        value, json.dumps(value, ensure_ascii=False)[1:-1], urllib.parse.quote(value, safe=""),
+    ]))
+    encoded = [needle.encode("utf-8") for needle in needles]
+    texts: dict[Path, int] = {}
+    rewritten: dict[Path, bytes] = {}
+    untouched: list[Path] = []
+    named: list[Path] = []
+    for path in sorted(candidate for candidate in vault.rglob("*") if candidate.is_file()):
+        if path.name == ".sb.lock" or path == db_path(vault):
+            continue  # The lock is not content; the index is rebuilt instead of scanned.
+        if value in path.relative_to(vault).as_posix():
+            named.append(path)
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            sys.exit(f"[sb] retract: cannot read {path.relative_to(vault)}: {exc}")
+        count = sum(data.count(needle) for needle in encoded)
+        if not count:
+            continue
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            untouched.append(path)
+            continue
+        if not path.resolve().is_relative_to(vault):
+            untouched.append(path)  # A symlink out of the bundle is read, never rewritten.
+            continue
+        for needle in encoded:
+            data = data.replace(needle, RETRACTED)
+        texts[path] = count
+        rewritten[path] = data
+    return texts, rewritten, untouched, named
+
+def retract_path(vault: Path, path: Path, value: str) -> str:
+    """A printable relative path; any segment holding the value is withheld."""
+    rel = path.relative_to(vault).as_posix()
+    if value not in rel:
+        return rel
+    parent = path.parent.relative_to(vault).as_posix()
+    if parent != "." and value not in parent:
+        return f"{parent}/<name withheld: contains the value>"
+    return "<path withheld: contains the value>"
+
+def cmd_retract(vault: Path, value: str, apply: bool) -> int:
+    """Remove a value from every text file under the bundle: the one sanctioned rewrite of
+    captures, .history/, _raw/ text and personal/. Dry run by default; the value is never printed."""
+    vault = vault.resolve()
+    texts, rewritten, untouched, named = retract_scan(vault, value)
+    if not apply:
+        print(f"[sb] retract dry-run: {len(texts)} text file(s), {len(untouched)} binary file(s), "
+              f"{len(named)} path name(s) contain the value; nothing changed")
+        for path, count in texts.items():
+            print(f"    {count}  {retract_path(vault, path, value)}")
+        for path in untouched:
+            print(f"    binary or outside the bundle, not modified: {retract_path(vault, path, value)}")
+        for path in named:
+            print(f"    path name, rename by hand: {retract_path(vault, path, value)}")
+        if texts:
+            print("    index.db will be rebuilt on --apply")
+        return 0
+    for path, data in rewritten.items():
+        atomic_write_bytes(path, data)
+    if rewritten:
+        shown = ", ".join(retract_path(vault, path, value) for path in rewritten)
+        write_log(vault, "Retraction",
+                  f"{len(rewritten)} file(s) rewritten ({shown}); {len(untouched)} binary and "
+                  f"{len(named)} path name(s) reported, not modified — {now_utc()}")
+        cmd_index(vault)
+    texts, _, untouched, named = retract_scan(vault, value)
+    for path in list(texts) + untouched + named:
+        print(f"    remains: {retract_path(vault, path, value)}")
+    remaining = len(texts) + len(untouched) + len(named)
+    print(f"[sb] retract --apply: {len(rewritten)} text file(s) rewritten, {remaining} location(s) remain")
+    return 0 if not remaining else 1
 
 def cmd_init(vault: Path) -> int:
     """Create missing OKF bundle structure and print the AGENTS.md hook."""

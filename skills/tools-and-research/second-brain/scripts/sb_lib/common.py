@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import sys
 import tempfile
 import unicodedata
@@ -289,6 +290,24 @@ def atomic_write_text(path: Path, text: str) -> None:
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
 
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Replace a file's bytes atomically with its permissions and line endings kept."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=f".{path.name}.",
+                                         suffix=".tmp", delete=False) as stream:
+            temp_path = Path(stream.name)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if path.exists():
+            os.chmod(temp_path, stat.S_IMODE(path.stat().st_mode))
+        os.replace(temp_path, path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
 def slugify(title: str) -> str:
     s = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
     s = re.sub(r"[^a-zA-Z0-9]+", "-", s).strip("-").lower()
@@ -361,6 +380,8 @@ is defined by that skill, not here.
 
 - Wiki language: follow the language of existing pages unless stated here.
 - Add placement rules, naming, tags or project IDs this bundle should follow.
+- Optionally note merge and split rules for compilation, e.g. one concept page per
+  mechanism, or concepts to keep separate.
 """
 
 def create_bundle(vault: Path) -> None:

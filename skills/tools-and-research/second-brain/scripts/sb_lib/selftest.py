@@ -422,6 +422,130 @@ def audit_checks() -> dict[str, bool]:
         return checks
 
 
+def coverage_checks() -> dict[str, bool]:
+    """Uncited captures and superseded evidence are reported; exit codes stay as they were."""
+    with tempfile.TemporaryDirectory() as td:
+        vault = Path(td) / "vault"
+
+        def run(*args: str, body: str = "") -> subprocess.CompletedProcess:
+            return subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(vault), *args],
+                                  input=body, text=True, capture_output=True)
+
+        assert run("init").returncode == 0
+        day = dt.date.today().isoformat()
+        first = run("capture", "Source", "--source", "https://example.org/doc", "--body-file", "-", body="body one")
+        v1 = next((vault / "sources").glob("*/source.md")).relative_to(vault).as_posix()
+        orphans = run("orphans")
+        lint = run("lint")
+        uncited = ("1 capture(s) not cited" in orphans.stdout and f"capture: {v1}" in orphans.stdout
+                   and "capture is not integration" in orphans.stdout
+                   and lint.returncode == 0 and "1 uncited capture" in lint.stdout
+                   and f"uncited capture: {v1}" in lint.stdout
+                   and "1 capture(s) in this bundle are not cited by any note or page" in first.stdout)
+        note = run("add", "Reading note", "-b", f"See [Source](../../{v1}).")
+        n = next((vault / "notes").glob(f"{day}/reading-note.md")).relative_to(vault).as_posix()
+        orphans_after = run("orphans")
+        cited = "0 capture(s) not cited" in orphans_after.stdout and f"capture: {v1}" not in orphans_after.stdout
+        page = run("page", "concept", "Synthesis", "--body-file", "-", "--related", v1,
+                   body=f"Built from [Reading note](../{n}) and [Source](../{v1}).")
+        clean = run("lint")
+        second = run("capture", "Source", "--source", "https://example.org/doc", "--body-file", "-", body="body two")
+        v2 = next((vault / "sources").glob("*/source-2.md")).relative_to(vault).as_posix()
+        superseded = run("lint")
+        revised = run("page", "concept", "Synthesis", "--body-file", "-", "--related", v1, "--related", v2,
+                      "--expect-sha256", file_sha256(vault / "concepts/synthesis.md"), "--reason", "cite newest",
+                      body=f"Built from [Reading note](../{n}), [Source](../{v1}) and [Source two](../{v2}).")
+        current = run("lint")
+        assert run("add", "Old claim", "-b", "Old.").returncode == 0
+        old_rel = next((vault / "notes").glob(f"{day}/old-claim.md")).relative_to(vault).as_posix()
+        new = run("add", "New claim", "-b", "New.", "--supersedes", old_rel)
+        new_rel = next((vault / "notes").glob(f"{day}/new-claim.md")).relative_to(vault).as_posix()
+        ref = run("page", "reference", "Lookup", "--body-file", "-", "--related", old_rel,
+                  body=f"Rule from [Old claim](../{old_rel}).")
+        superseded_note = run("lint")
+        line = f"superseded evidence: concepts/synthesis.md cites {v1}; current is {v2}"
+        return {
+            "uncited captures are counted by orphans, lint and capture": uncited,
+            "a cited capture leaves the uncited list": cited and note.returncode == 0,
+            "a page citing the current snapshot is not reported": (
+                page.returncode == 0 and clean.returncode == 0 and "superseded evidence: " not in clean.stdout),
+            "a page citing a superseded snapshot is reported until it cites the newest": (
+                second.returncode == 0 and line in superseded.stdout
+                and "1 page(s) citing superseded evidence" in superseded.stdout
+                and revised.returncode == 0 and "superseded evidence: " not in current.stdout),
+            "a page citing a superseded note is pointed to its successor": (
+                new.returncode == 0 and ref.returncode == 0
+                and f"superseded evidence: references/lookup.md cites {old_rel}; current is {new_rel}"
+                in superseded_note.stdout),
+        }
+
+
+def retract_check() -> bool:
+    """A value planted in six text places and one binary is removed, never echoed, dry run untouched."""
+    with tempfile.TemporaryDirectory() as td:
+        vault = Path(td) / "vault"
+        value = "s3cr3t-t0ken-XYZ"
+
+        def run(*args: str, stdin: str = "") -> subprocess.CompletedProcess:
+            return subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(vault), *args],
+                                  input=stdin, text=True, capture_output=True)
+
+        def fingerprints() -> dict[str, str]:
+            return {str(p.relative_to(vault)): hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in vault.rglob("*") if p.is_file() and p.name != ".sb.lock"}
+
+        assert run("init").returncode == 0
+        captured = run("capture", "Leaky", "--source", "https://example.org/leak", "--body-file", "-",
+                       stdin=f"line with {value}\n")
+        leak = next((vault / "sources").glob("*/leaky.md")).relative_to(vault).as_posix()
+        page = run("page", "concept", "Claim", "--body-file", "-", "--related", leak,
+                   stdin=f"Key [{value}](../{leak}).")
+        revised = run("page", "concept", "Claim", "--body-file", "-", "--related", leak,
+                      "--expect-sha256", file_sha256(vault / "concepts/claim.md"), "--reason", f"rotate {value}",
+                      stdin=f"Rotated key {value}.")
+        noted = run("add", "Todo", "-b", f"replace {value}")
+        (vault / "personal/private.md").write_text(f"---\ntype: observation\n---\n# Private\n\npw {value}\n",
+                                                     encoding="utf-8")
+        (vault / "_raw/blob.bin").write_bytes(b"\x00\xff" + value.encode() + b"\x00")
+        assert run("index").returncode == 0
+        assert all(r.returncode == 0 for r in (captured, page, revised, noted))
+        texts = [leak, "concepts/claim.md", "log.md", "notes/" + dt.date.today().isoformat() + "/todo.md",
+                 "personal/private.md"]
+        texts += [str(p.relative_to(vault)) for p in (vault / ".history").rglob("*.txt")]
+        before = fingerprints()
+
+        dry = run("retract", stdin=value + "\n")  # the trailing line ending of a pipe is not part of the value
+        leaked = value in dry.stdout or value in dry.stderr
+        listed = all(path in dry.stdout for path in texts) and "_raw/blob.bin" in dry.stdout
+        dry_ok = (dry.returncode == 0 and not leaked and listed and "6 text file(s), 1 binary file(s)" in dry.stdout
+                  and "nothing changed" in dry.stdout and "index.db will be rebuilt" in dry.stdout
+                  and fingerprints() == before)
+
+        applied = run("retract", "--apply", stdin=value)
+        rewritten = all("[RETRACTED]" in (vault / path).read_text(encoding="utf-8")
+                        and value not in (vault / path).read_text(encoding="utf-8") for path in texts)
+        log = (vault / "log.md").read_text(encoding="utf-8")
+        found = run("search", "s3cr3t")
+        binary_kept = fingerprints()["_raw/blob.bin"] == before["_raw/blob.bin"]
+        apply_ok = (applied.returncode == 1 and rewritten and value not in applied.stdout + applied.stderr
+                    and "p.md" not in found.stdout and "leaky" not in found.stdout
+                    and "**Retraction**:" in log and value not in log and binary_kept)
+
+        (vault / "_raw/blob.bin").unlink()
+        final = run("retract", "--apply", stdin=value)
+        settled = fingerprints()
+        again = run("retract", "--apply", stdin=value)
+        final_ok = (final.returncode == 0 and "0 text file(s)" in final.stdout
+                    and again.returncode == 0 and fingerprints() == settled
+                    and (vault / "log.md").read_text(encoding="utf-8").count("**Retraction**:") == 1)
+        empty = run("retract", stdin="")
+        padded = run("retract", stdin="  abc  ")
+        positional = run("retract", "abc")
+        refused = (empty.returncode != 0 and padded.returncode != 0 and positional.returncode != 0
+                  and "nonempty" in empty.stderr + padded.stderr)
+        return dry_ok and apply_ok and final_ok and refused
+
+
 def recall_checks() -> dict[str, bool]:
     """Audit round 2: natural-language recall, owned index directories and lint exits."""
     with tempfile.TemporaryDirectory() as td:
@@ -1317,10 +1441,12 @@ def cmd_selftest() -> int:
         checks.update(regression_checks())
         checks.update(integrity_checks())
         checks.update(audit_checks())
+        checks.update(coverage_checks())
+        checks["retract removes a secret everywhere without echoing it"] = retract_check()
         checks.update(recall_checks())
         checks["tied search ranks retain Path ordering"] = index_order_check()
         failed = [k for k, v in checks.items() if not v]
         if failed:
             sys.exit(f"[sb] selftest FAILED: {failed}\n{out}")
-    print(f"[sb] selftest OK ({len(checks)} checks: init/add/idea/verify/cli/capture/supersede/search/eval/lint/orphans/dedup/log)")
+    print(f"[sb] selftest OK ({len(checks)} checks: init/add/idea/verify/cli/capture/supersede/search/eval/lint/orphans/dedup/coverage/retract/log)")
     return 0

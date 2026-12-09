@@ -4,8 +4,9 @@ The CLI stores the Markdown you author without reflowing it and never synthesize
 
 ## Choose the operation
 
-- **Remember a finding:** search first. Update the owning maintained page when reusable knowledge changes, especially when readers would otherwise have to piece several sources together. Add a dated note only for a distinct decision, event or original observation. Skip facts one obvious lookup would recover; keep decision rationale and hard-won diagnoses. Unchanged knowledge needs no new note or cosmetic revision.
+- **Remember a finding:** search first. Update the owning maintained page when reusable knowledge changes, especially when readers would otherwise have to piece several sources together. Add a dated note only for a distinct decision, event or original observation — including a synthesized answer that would be expensive to re-derive, which may deserve a `topic` page; trivial lookups are not filed. Skip facts one obvious lookup would recover; keep decision rationale and hard-won diagnoses. Unchanged knowledge needs no new note or cosmetic revision.
 - **Record a decision:** `add -t decision` with the decision, *Why*, *Trade-off* and *Revisit when* (the condition that would overturn it). A reversal is a new decision with `--supersedes`.
+- **Record a failure or lesson:** `add -t failure` with *Context*, *Symptom*, *Root cause*, *Fix* and the generalizable *Rule*. Merge duplicates, redact secrets, and never invent a lesson to fill a quota (two to seven per session is typical).
 - **Save a session:** extract at most 3–5 durable outcomes, not a diary. Reuse existing captures and compile related outcomes into the affected pages; several notes may support one page. Leave genuine open questions as `idea` drafts.
 - **Ingest a source:** read it, compare it against the wiki, then compile supported findings. Capture excerpts or summaries only where useful ([capture details](capture-and-revisions.md)). One source does not need a new topic or a page in every folder.
 - **Compile existing captures:** read current and superseded versions as history, identify the current supported claims and update their owning pages. Cite original evidence; another agent's synthesis is not independent corroboration.
@@ -16,6 +17,7 @@ The CLI stores the Markdown you author without reflowing it and never synthesize
 
 - A reusable distinction → `concept`; a concrete tracked thing (person, product, device) → `entity`; a current factual lookup such as a field mapping, price or API rule → `reference`; a repeatable procedure → `playbook`; the cross-source picture of a theme → `topic`.
 - A bounded investigation or unresolved question stays a dated note. No page per inventory row; no session copied into a topic.
+- Create a page when a subject appears in two or more sources or is central to one; keep passing mentions as mentions, and consider splitting a page that grows past roughly 200 lines.
 - Do not create folders beside these, such as `syntheses/` or a `skills/` folder inside the wiki.
 
 ## Commands

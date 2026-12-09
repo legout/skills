@@ -11,8 +11,10 @@ import sys
 from pathlib import Path
 from .common import (
     FTS_COLUMNS,
+    PAGE_FOLDERS,
     VALID_STATUS,
     WIKILINK_RE,
+    _capture_fields,
     fts_layout,
     db_path,
     is_personal,
@@ -32,6 +34,84 @@ from .index import (
 def iter_concepts(vault: Path):
     for p in note_files(vault):
         yield p, p.read_text(encoding="utf-8", errors="replace")
+
+def is_capture(vault: Path, path: Path) -> bool:
+    # Captures live under sources/; older ones carry `type: source` wherever they are.
+    return (path.relative_to(vault).parts[0] == "sources"
+            or _capture_fields(path).get("type") == "source")
+
+def inbound_targets(vault: Path) -> tuple[set[str], set[str]]:
+    """Realpaths reached by any file's links, and those reached from a note or page.
+
+    A later snapshot's `## Previous capture` link names its predecessor; that is
+    history, not a citation, so it does not count toward integration.
+    """
+    linked: set[str] = set()
+    cited: set[str] = set()
+    for p, text in iter_concepts(vault):
+        capture = is_capture(vault, p)
+        for _, target in md_links(text):
+            resolved = resolve_link(vault, p, target).resolve()
+            if not resolved.is_relative_to(vault):
+                continue
+            real = os.path.realpath(resolved)
+            linked.add(real)
+            if not capture:
+                cited.add(real)
+    return linked, cited
+
+def uncited_captures(vault: Path) -> list[Path]:
+    """Captures that no note or page links: a capture is not integration."""
+    _, cited = inbound_targets(vault)
+    return [p for p in note_files(vault) if not is_personal(vault, p) and is_capture(vault, p)
+            and os.path.realpath(p) not in cited]
+
+PREVIOUS_RE = re.compile(r"^## Previous capture\n\n- \[(?:\\.|[^\]\\])*\]\(([^)]+)\)", re.M)
+SUPERSEDED_RE = re.compile(r"^Superseded by \[(?:\\.|[^\]\\])*\]\(([^)]+)\)", re.M)
+
+def successor_map(vault: Path) -> dict[str, str]:
+    """realpath -> realpath of what replaces it: a later snapshot or a superseding note."""
+    successors: dict[str, str] = {}
+    for p, text in iter_concepts(vault):
+        if is_capture(vault, p):
+            match = PREVIOUS_RE.search(text)
+            forward = False  # a snapshot links back to the predecessor it replaces
+        elif parse_note(p, vault).get("status") == "deprecated":
+            match = SUPERSEDED_RE.search(text)
+            forward = True  # a deprecated note links forward to its successor
+        else:
+            continue
+        if match:
+            resolved = resolve_link(vault, p, match.group(1)).resolve()
+            if resolved.is_relative_to(vault):
+                old, new = (p, resolved) if forward else (resolved, p)
+                successors.setdefault(os.path.realpath(old), os.path.realpath(new))
+    return successors
+
+def superseded_evidence(vault: Path) -> list[tuple[str, str, str]]:
+    """Maintained pages citing evidence that a newer snapshot or note replaces without citing the newer one."""
+    successors = successor_map(vault)
+    if not successors:
+        return []
+    folders = {folder.casefold() for folder in PAGE_FOLDERS.values()}
+    findings = []
+    for p, text in iter_concepts(vault):
+        if p.relative_to(vault).parts[0].casefold() not in folders:
+            continue
+        targets = set()
+        for _, target in md_links(text):
+            resolved = resolve_link(vault, p, target).resolve()
+            if resolved.is_relative_to(vault):
+                targets.add(os.path.realpath(resolved))
+        for target in sorted(targets):
+            current, seen = target, set()
+            while current in successors and current not in seen:  # stop on a hand-made cycle
+                seen.add(current)
+                current = successors[current]
+            if current != target and current not in targets:
+                findings.append((p.relative_to(vault).as_posix(),
+                                 os.path.relpath(target, vault), os.path.relpath(current, vault)))
+    return findings
 
 def index_drift(vault: Path, catalog: dict[Path, list[dict]]) -> list[Path]:
     return [directory / "index.md" for directory in catalog
@@ -107,10 +187,13 @@ def cmd_lint(vault: Path, fix: bool) -> int:
                 broken.append((index, label, target))
     drifted_indexes = index_drift(vault, catalog)
     stale_fts = fts_drift(vault)
+    uncited = uncited_captures(vault)
+    superseded = superseded_evidence(vault)
     print(f"[sb] lint: {len(broken)} broken links, {len(unsupported_wikilinks)} unsupported wikilinks, "
           f"{len(drifted_indexes)} index drift, FTS {'drift' if stale_fts else 'current'}, "
           f"{len(untyped)} without type, {len(bad_status) + len(bad_dates)} invalid metadata, "
-          f"{drafts} draft, {deprecated} deprecated, {len(stale)} stale")
+          f"{drafts} draft, {deprecated} deprecated, {len(stale)} stale, "
+          f"{len(superseded)} page(s) citing superseded evidence, {len(uncited)} uncited capture(s)")
     for p, value in bad_status:
         print(f"    invalid status: {p.relative_to(vault)} -> {value!r}; use one of {', '.join(VALID_STATUS)}")
     for p, value in bad_dates:
@@ -123,6 +206,10 @@ def cmd_lint(vault: Path, fix: bool) -> int:
         print(f"    without type: {rel}")
     for rel in stale:
         print(f"    stale: {rel}")
+    for page, cited, current in superseded:
+        print(f"    superseded evidence: {page} cites {cited}; current is {current}")
+    for p in uncited:
+        print(f"    uncited capture: {p.relative_to(vault)}")
     for path in drifted_indexes:
         print(f"    index drift: {path.relative_to(vault)}")
     if stale_fts:
@@ -139,16 +226,17 @@ def cmd_lint(vault: Path, fix: bool) -> int:
 
 def cmd_orphans(vault: Path) -> int:
     vault = vault.resolve()
-    inbound: set[str] = set()
+    linked, cited = inbound_targets(vault)
     files = [p for p in note_files(vault) if not is_personal(vault, p)]
-    for p, text in iter_concepts(vault):
-        for _, target in md_links(text):
-            resolved = resolve_link(vault, p, target).resolve()
-            if resolved.is_relative_to(vault):
-                inbound.add(os.path.realpath(resolved))
-    orphans = [p for p in files if os.path.realpath(p) not in inbound]
-    print(f"[sb] {len(orphans)} orphan(s) without inbound links (integration candidates):")
-    for p in orphans:
+    captures = [p for p in files if is_capture(vault, p) and os.path.realpath(p) not in cited]
+    uncited = {os.path.realpath(p) for p in captures}
+    others = [p for p in files if os.path.realpath(p) not in linked and os.path.realpath(p) not in uncited]
+    hint = " (capture is not integration; compile or defer explicitly)" if captures else ""
+    print(f"[sb] {len(captures) + len(others)} orphan(s) without inbound links: "
+          f"{len(captures)} capture(s) not cited by any note or page{hint}")
+    for p in captures:
+        print(f"    capture: {p.relative_to(vault)}")
+    for p in others:
         print(f"    {p.relative_to(vault)}")
     return 0
 

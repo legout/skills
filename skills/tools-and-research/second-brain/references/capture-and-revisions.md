@@ -2,7 +2,7 @@
 
 ## Read and preserve evidence
 
-The CLI neither fetches URLs nor extracts PDF/Office text: read the original with the right tool first. Read `personal/` files only when the owner asks. Never store secrets in text, archived originals or metadata. A generated summary is not the original source.
+The CLI neither fetches URLs nor extracts PDF/Office text: read the original with the right tool first. Read `personal/` files only when the owner asks. Never store secrets in text, archived originals or metadata; if one slipped in, `sb.py retract` is the remedy ([retract a secret](maintenance-and-retrieval.md#retract-a-secret)). A generated summary is not the original source.
 
 ```bash
 uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Existing document" \
@@ -27,11 +27,15 @@ uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Downloaded paper" \
 - `--scope excerpt` is the default; pass `full` only for complete text. Older captures without `capture_scope` have unknown scope; never treat them as complete. For a URL you have not read, write a labeled draft pointer with `add --status draft`, never a capture.
 - `sources/` records what one source says; maintained pages hold the current source-grounded synthesis. Compare supporting, narrowing and contradicting material before compiling, and keep provenance beside each material claim.
 
+## Refresh a changed source
+
+Re-read the source; if it changed, `capture` it again — identical text returns the existing snapshot, changed text becomes a linked one. Compare the owning page's material claims against the newest snapshot and sort each as unchanged, updated, contradicted or unreachable. Then revise the page with `page`, supersede an atomic claim that is now wrong with `add --supersedes`, or leave the page `draft` and record the open question. A failed fetch is an evidence gap, not a falsity. `lint` lists pages that still cite a superseded snapshot.
+
 ## Revise the right surface
 
 - **Atomic claim:** `add --supersedes <note>`; the old note stays readable as `deprecated`. Compiling a note into a page is no reason to deprecate it.
 - **Maintained page:** revise with `page` as SKILL.md describes. The CLI refuses a revision that drops evidence (unless `--drop-evidence`) or changes nothing; it keeps the status and owner metadata unless you change them, archives the prior bytes in `.history/`, logs the reason, resets verification and refuses slug-changing retitles.
-- **Source capture:** never revised; record review with `verify` instead.
+- **Source capture:** never revised — only `retract` may rewrite one, to remove a secret; record review with `verify` instead.
 
 ## Status and verification
 
