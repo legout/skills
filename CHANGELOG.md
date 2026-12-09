@@ -6,6 +6,8 @@ matching Git tag exists.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-09
+
 - `planning-contract`, `shape-design`, and `write-implementation-plan` now use an approved goal, its evidence, and its boundaries for small changes. Plans specify files and interfaces only where needed; Foreman plans still supply the fields and verifier required by `/to-issues`. Other plans need a separate verification task only for an integration claim or a project requirement. `agent-guardrails` calls for a failing regression test when a bug has a cheap, stable reproduction, not a new test for every behavior.
 
 - **Breaking:** `second-brain` audit fixes. The CLI now enforces rules the skill used to state as prose, and the prose shrinks accordingly (`SKILL.md` 5225 -> 4859 bytes, references 12710 -> 10460, generated schema 4845 -> 1436, project hook 2904 -> 400).
