@@ -27,6 +27,25 @@ downloads/
 
 `_raw/` and `.history/` hold unreviewed archives and prior page bytes; version a file from them only after an explicit decision (`git add -f`), and keep every original a shared page relies on available to the team, for example as a `repo:` file. Adapt the download and secret patterns to the project. A fresh checkout needs one authorized `index` run; it rebuilds `index.db` and leaves the versioned files unchanged.
 
+### Before the first push and before widening the readership
+
+One private GitHub or GitLab repository per group with equal read rights; keep mixed permissions in separate bundles. Everything the repository holds, history included, counts as disclosed to every reader. Never push a personal clone as the starting point, and when release is unclear, capture nothing from that source, not even a title or snippet: narrow scope before reading, not in the answer.
+
+```bash
+git add <the files to share>          # stage deliberately
+uv run <skill-dir>/scripts/sb.py --vault knowledge lint --share   # exits 1 on blockers
+```
+
+`lint --share` reads only the Git index (staged paths and contents, not the working copy) and needs no search index. It blocks tracked databases, locks and temporary index files, any tracked `personal/` file (names withheld), symlinks, `file://` or user-bound local paths, and links that leave the bundle or point at files missing from the candidate. The one link allowed out of the bundle is a portable capture's generated original link to its tracked `repo:` file (pass `--project-root` as at capture time for another layout). Tracked `_raw/`/`.history/` files and expired pages are hints for an explicit decision. It never prints the value it found. It does not check Git history, secrets in text or source rights: a clean result is not a release, and a human domain owner reviews the change before merge; an agent never records `verify --by human:`.
+
+**Review recipe (GitHub/GitLab):** use only branches and runners admitted for the same readership. In a clean temporary checkout run `lint --share`, then `index`, check that `git status` shows no changed versioned file, then `lint`. The owner reads the diff, evidence anchors, open contradictions and expired pages; a merge is not a `human:` verification. Do not change the skill catalog's CI for a user repository.
+
+**Revoked access:** when a reader loses rights or a source's release is withdrawn, stop further publication until the derived pages and copies that rest on it are found (`graph impact`) and reviewed. `retract` cleans the working tree only, never Git history or existing clones.
+
+### Several bundles
+
+To answer from several bundles, search each explicitly admitted bundle on its own (`--vault A`, then `--vault B`) and report results per bundle; FTS ranks are not comparable across bundles. A missing or outdated index there is a partial outage, never "no knowledge". Never scan neighbouring repositories on your own, and keep personal notes out of shared answers.
+
 Git owns branches, review and merge. The lock protects one checkout, not separate clones. After a merge conflict, merge the domain content, the log entries and the human-written index text by hand, keeping both sides' changes and evidence; never take one side by timestamp. Then run `index`, which rewrites only the generated index blocks, and `lint`. An existing vault needs one authorized `index` run after a CLI upgrade that changes the index layout; `search` and `lint` say so.
 
 ## Structural checks are not compilation

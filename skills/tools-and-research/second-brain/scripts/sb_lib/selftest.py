@@ -754,7 +754,202 @@ def coverage_checks() -> dict[str, bool]:
                 in superseded_note.stdout),
             **citation_checks(Path(td)),
             **graph_checks(Path(td)),
+            **share_checks(Path(td)),
         }
+
+
+def share_checks(root: Path) -> dict[str, bool]:
+    """Spec 0006 C1: lint --share reads the Git index and blocks local or private material."""
+    repo = root / "share-repo"
+    vault = repo / "knowledge"
+    marker = "SHAREmarker42"  # Stands in for a private path segment that must never be printed.
+
+    def run(*args: str, body: str = "") -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(vault), *args],
+                              input=body, text=True, capture_output=True)
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+    def blockers(result: subprocess.CompletedProcess) -> list[str]:
+        return [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("blocker:")]
+
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs/rules.pdf").write_bytes(b"%PDF rules")
+    assert run("init").returncode == 0
+    outside_git = run("lint", "--share")
+    git("init", "-q")
+    git("config", "user.email", "t@example.org")
+    git("config", "user.name", "t")
+    assert run("capture", "Regeln", "--source-id", "regeln", "--source", "repo:docs/rules.pdf",
+               "--body-file", "-", body="## Regel\n\nYF.\n").returncode == 0
+    capture = next((vault / "sources").glob("*/regeln.md")).relative_to(vault).as_posix()
+    assert run("page", "reference", "Werke", "--body-file", "-", "--related", capture,
+               "--stale-after", "2000-01-01", body=f"YF ([Regeln](../{capture}#regel)).").returncode == 0
+    (repo / ".gitignore").write_text("knowledge/index.db\nknowledge/.sb.lock\nknowledge/personal/\n",
+                                     encoding="utf-8")
+    git("add", ".gitignore", "docs", "knowledge")
+    clean = run("lint", "--share")
+    checks = {
+        "lint --share needs a Git repository": (
+            outside_git.returncode != 0 and "Git repository" in outside_git.stderr),
+        "a clean candidate with a tracked repo: original passes; an expired page is a hint": (
+            clean.returncode == 0 and not blockers(clean)
+            and "hint: references/werke.md — expired stale_after" in clean.stdout),
+    }
+
+    # A tracked index, personal files (a personal database too) and an archive, despite the ignore rules.
+    (vault / "personal" / f"{marker}.md").write_text("---\ntype: observation\n---\n# P\n\nprivat\n",
+                                                     encoding="utf-8")
+    (vault / "personal" / f"{marker}.sqlite").write_bytes(b"SQLite")
+    (vault / "_raw" / "copy.pdf").write_bytes(b"%PDF")
+    git("add", "-f", "knowledge/index.db", f"knowledge/personal/{marker}.md", f"knowledge/personal/{marker}.sqlite",
+        "knowledge/_raw/copy.pdf")
+    tracked = run("lint", "--share")
+    checks["tracked index and personal files block despite ignore rules; archives are hints"] = (
+        tracked.returncode == 1 and "blocker: index.db — tracked local database" in tracked.stdout
+        and "2 tracked personal/ file(s); names withheld" in tracked.stdout and "hint: _raw/copy.pdf" in tracked.stdout)
+    git("rm", "-q", "--cached", "knowledge/index.db", f"knowledge/personal/{marker}.md",
+        f"knowledge/personal/{marker}.sqlite", "knowledge/_raw/copy.pdf")
+
+    # A file: URI in staged log or history text blocks too; an archive stays a hint otherwise.
+    history = vault / ".history" / "old.txt"
+    history.parent.mkdir(exist_ok=True)
+    history.write_text(f"Old page with [x](file:///Users/{marker}/x.pdf)\n", encoding="utf-8")
+    log = vault / "log.md"
+    log_before = log.read_text(encoding="utf-8")
+    log.write_text(log_before + f"* **Source capture**: `sources/x.md` from file:///home/{marker}/x.pdf\n",
+                   encoding="utf-8")
+    git("add", "-f", "knowledge/.history/old.txt", "knowledge/log.md")
+    leaked = run("lint", "--share")
+    git("rm", "-q", "--cached", "knowledge/.history/old.txt")
+    log.write_text(log_before, encoding="utf-8")
+    git("add", "knowledge/log.md")
+    checks["local URIs in staged log and history text block sharing"] = (
+        "blocker: .history/old.txt — reference to a local" in leaked.stdout
+        and "blocker: log.md — reference to a local" in leaked.stdout)
+
+    # Images, autolinks and absolute metadata paths are local references; a bundle-root link is not.
+    probes = {
+        "image.md": f"See ![d](file:///Users/{marker}/d.png).",
+        "emptyimage.md": f"See ![](/Users/{marker}/p.png).",  # An empty label is still an image.
+        "autolink.md": f"See <file:///Users/{marker}/d.png>.",
+        "absolute.md": "Text.",
+        "rootlink.md": "Back to [home](../) and [index](/index.md).",
+        "imageout.md": "See ![d](../../docs/rules.pdf).",  # An image is a link too.
+    }
+    for name, body in probes.items():
+        meta = f"source_uri: /data/{marker}/report.pdf\n" if name == "absolute.md" else ""
+        (vault / "notes" / name).parent.mkdir(exist_ok=True)
+        (vault / "notes" / name).write_text(f"---\ntype: observation\n{meta}---\n# P\n\n{body}\n", encoding="utf-8")
+        git("add", f"knowledge/notes/{name}")
+    forms = run("lint", "--share")
+    for name in probes:
+        git("rm", "-q", "--cached", f"knowledge/notes/{name}")
+    checks["images, autolinks and absolute metadata paths block; bundle-root links pass"] = (
+        all(f"blocker: notes/{n} — reference to a local" in forms.stdout
+            for n in ("image.md", "emptyimage.md", "autolink.md", "absolute.md"))
+        and "blocker: notes/imageout.md — link leaves the bundle" in forms.stdout
+        and "notes/rootlink.md" not in forms.stdout and marker not in forms.stdout + forms.stderr)
+
+    # The repo: original must be tracked; a plain page link to the same file never counts.
+    git("rm", "-q", "--cached", "docs/rules.pdf")
+    local_only = run("lint", "--share")
+    git("add", "docs/rules.pdf")
+    plain = vault / "notes/plain.md"
+    plain.parent.mkdir(exist_ok=True)
+    plain.write_text("---\ntype: observation\n---\n# Plain\n\nSee [rules](../../docs/rules.pdf).\n", encoding="utf-8")
+    git("add", "knowledge/notes/plain.md")
+    page_link = run("lint", "--share")
+    git("rm", "-q", "--cached", "knowledge/notes/plain.md")
+    # An ordinary page sourced from repo: and a capture of a repo: database are refused too.
+    assert run("page", "concept", "Repo Quelle", "--body-file", "-", "--source", "repo:docs/rules.pdf",
+               body="Aus der Regel.").returncode == 0
+    (repo / "other").mkdir()
+    (repo / "other/index.db").write_bytes(b"SQLite")
+    assert run("capture", "Fremde DB", "--source-id", "fremde-db", "--source", "repo:other/index.db",
+               "--body-file", "-", body="db").returncode == 0
+    db_capture = next((vault / "sources").glob("*/fremde-db.md")).relative_to(vault).as_posix()
+    git("add", "-f", "knowledge/concepts/repo-quelle.md", f"knowledge/{db_capture}", "other/index.db")
+    repo_cases = run("lint", "--share")
+    git("rm", "-q", "--cached", "knowledge/concepts/repo-quelle.md", f"knowledge/{db_capture}", "other/index.db")
+    # A generated sources/ index linking an unstaged capture is checked like any other file.
+    day_index = next((vault / "sources").glob("*/index.md")).relative_to(vault).as_posix()
+    git("rm", "-q", "--cached", f"knowledge/{capture}")
+    omitted = run("lint", "--share")
+    git("add", f"knowledge/{capture}")
+    # The exception covers exactly one generated Original bullet with the declared target.
+    capture_file = vault / capture
+    generated_text = capture_file.read_text(encoding="utf-8")
+    bullet = next(line for line in generated_text.splitlines() if line.startswith("- [docs/rules.pdf]"))
+    tampered = {}
+    for case, text in (("retargeted", generated_text.replace(bullet, "- [docs/rules.pdf](../../index.md)")),
+                       ("duplicated", generated_text.replace(bullet, f"{bullet}\n{bullet}"))):
+        capture_file.write_text(text, encoding="utf-8")
+        git("add", f"knowledge/{capture}")
+        tampered[case] = run("lint", "--share")
+    capture_file.write_text(generated_text, encoding="utf-8")
+    git("add", f"knowledge/{capture}")
+    restored_clean = run("lint", "--share")
+    # Supported: --archive-original adds a second bullet to the preserved copy in _raw/ (a hint).
+    (repo / "docs/manual.pdf").write_bytes(b"%PDF manual")
+    (repo / "docs/rules#v1.pdf").write_bytes(b"%PDF v1")
+    assert run("capture", "Handbuch", "--source-id", "handbuch", "--source", "repo:docs/manual.pdf",
+               "--original", str(repo / "docs/manual.pdf"), "--archive-original", "--body-file", "-",
+               body="manual").returncode == 0
+    assert run("capture", "Raute", "--source-id", "raute", "--source", "repo:docs/rules#v1.pdf",
+               "--body-file", "-", body="v1").returncode == 0
+    archived = next((vault / "sources").glob("*/handbuch.md")).relative_to(vault).as_posix()
+    hashed = next((vault / "sources").glob("*/raute.md"))
+    git("add", "-f", "docs", f"knowledge/{archived}", f"knowledge/{hashed.relative_to(vault).as_posix()}",
+        "knowledge/_raw")
+    with_archive = run("lint", "--share")
+    # A literal `#` turns the rest into a fragment: never the exact declared file.
+    hashed_text = hashed.read_text(encoding="utf-8")
+    hashed.write_text(hashed_text.replace("rules%23v1.pdf)", "rules#v1.pdf)"), encoding="utf-8")
+    git("add", f"knowledge/{hashed.relative_to(vault).as_posix()}")
+    literal_hash = run("lint", "--share")
+    hashed.write_text(hashed_text, encoding="utf-8")
+    git("add", f"knowledge/{hashed.relative_to(vault).as_posix()}")
+    checks["only the generated original link may reach a tracked repo: file"] = (
+        "rules%23v1.pdf)" in hashed_text
+        and f"blocker: {capture} — the Original section's first link is not exactly" in tampered["retargeted"].stdout
+        and f"blocker: {capture} — link leaves the bundle" in tampered["duplicated"].stdout
+        and restored_clean.returncode == 0 and not blockers(with_archive)
+        and "hint: _raw/" in with_archive.stdout
+        and f"blocker: {hashed.relative_to(vault).as_posix()} — the Original section's first link" in literal_hash.stdout and
+        f"blocker: {capture} — declared repo: original is missing" in local_only.stdout
+        and page_link.returncode == 1 and "blocker: notes/plain.md — link leaves the bundle" in page_link.stdout
+        and "blocker: concepts/repo-quelle.md — link leaves the bundle" in repo_cases.stdout
+        and f"blocker: {db_capture} — declared repo: original is a database" in repo_cases.stdout
+        and f"blocker: {day_index} — link target is not in the publication candidate" in omitted.stdout)
+
+    # The Git index decides whether a bundle is staged, not the working tree's marker files.
+    for marker_file in ("index.md", "schema.md"):
+        (vault / marker_file).rename(vault / f"{marker_file}.away")
+    markers_gone = run("lint", "--share")
+    for marker_file in ("index.md", "schema.md"):
+        (vault / f"{marker_file}.away").rename(vault / marker_file)
+    checks["lint --share does not depend on working-tree bundle markers"] = (
+        markers_gone.returncode == 0 and "blocker:" not in markers_gone.stdout)
+
+    # Only the Git index decides: a staged file:// reference blocks although the working copy is clean,
+    # and a clean staged note passes although the working copy is dirty.
+    note = vault / "notes/local.md"
+    note.write_text(f"---\ntype: observation\nsource: \"file:///Users/{marker}/x.pdf\"\n---\n# Local\n\nText.\n",
+                    encoding="utf-8")
+    git("add", "knowledge/notes/local.md")
+    note.write_text("---\ntype: observation\n---\n# Local\n\nText.\n", encoding="utf-8")
+    staged_dirty = run("lint", "--share")
+    git("add", "knowledge/notes/local.md")
+    note.write_text(f"---\ntype: observation\n---\n# Local\n\nSee [x](file:///home/{marker}/x.pdf).\n",
+                    encoding="utf-8")
+    staged_clean = run("lint", "--share")
+    checks["lint --share judges the Git index, not the working tree, and never prints values"] = (
+        "blocker: notes/local.md — reference to a local file:// or user path" in staged_dirty.stdout
+        and staged_clean.returncode == 0 and not blockers(staged_clean)
+        and all(marker not in r.stdout + r.stderr for r in (tracked, staged_dirty, staged_clean)))
+    return checks
 
 
 def graph_checks(root: Path) -> dict[str, bool]:

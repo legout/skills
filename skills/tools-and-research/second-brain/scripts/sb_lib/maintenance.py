@@ -6,12 +6,18 @@ import datetime as dt
 from itertools import combinations
 import os
 import re
+import posixpath
 import sqlite3
+import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
 from .common import (
+    EXTERNAL_SCHEME_RE,
     FTS_COLUMNS,
+    LINK_RE,
+    _frontmatter_fields,
+    strip_capture_tail,
     PAGE_FOLDERS,
     VALID_STATUS,
     WIKILINK_RE,
@@ -306,6 +312,200 @@ def cmd_orphans(vault: Path) -> int:
     for p in others:
         print(f"    {p.relative_to(vault)}")
     return 0
+
+# Local, user-bound locations that must not reach a shared bundle (spec 0006 C1).
+LOCAL_PATH_RE = re.compile(r"^(?:file:|~[/\\]|[A-Za-z]:[\\/]|\\\\|/(?:Users|home|root|tmp|var|private|mnt|"
+                           r"Volumes|media|opt|srv)/)", re.I)
+FILE_URI_RE = re.compile(r"\bfile:/", re.I)  # A file: URI anywhere in staged text: log, history, autolinks.
+# Links and images, an empty image label included: `![](/Users/x/p.png)` is still a reference.
+ANY_LINK_RE = re.compile(LINK_RE.pattern.replace("(?<!!)", "", 1).replace("]])+)", "]])*)", 1))
+assert ANY_LINK_RE.pattern != LINK_RE.pattern.replace("(?<!!)", "", 1), "empty-label replacement must apply"
+SHARE_BLOCKERS = {
+    "database": "tracked local database, lock or temporary index file",
+    "personal": "tracked personal/ file",
+    "symlink": "tracked symlink",
+    "local": "reference to a local file:// or user path",
+    "outside": "link leaves the bundle",
+    "missing": "link target is not in the publication candidate (Git index)",
+    "original": "declared repo: original is missing from the Git index or is not a regular file",
+    "original-private": "declared repo: original is a database, lock or personal file",
+    "original-link": "the Original section's first link is not exactly the declared repo: original",
+}
+SHARE_HINTS = {
+    "archive": "archive or history file; share only after an explicit decision",
+    "stale": "expired stale_after; recheck before sharing",
+}
+
+def git(cwd: Path, *args: str, stdin: bytes | None = None) -> bytes:
+    """Run a read-only git command; failures become a ValueError without the command output."""
+    try:
+        result = subprocess.run(["git", "-C", str(cwd), *args], input=stdin, capture_output=True)
+    except FileNotFoundError:
+        raise ValueError("git is not installed; lint --share reads the Git index") from None
+    if result.returncode:
+        raise ValueError(f"git {args[0]} failed; lint --share needs the bundle inside a Git repository")
+    return result.stdout
+
+def git_blobs(top: Path, shas: list[str]) -> dict[str, bytes]:
+    """Contents of the given blob IDs, read from the object store, never the working tree."""
+    out = git(top, "cat-file", "--batch", stdin="".join(f"{sha}\n" for sha in shas).encode())
+    blobs, pos = {}, 0
+    while pos < len(out):
+        header_end = out.index(b"\n", pos)
+        sha, _, size = out[pos:header_end].decode().split(" ")
+        start = header_end + 1
+        blobs[sha] = out[start:start + int(size)]
+        pos = start + int(size) + 1
+    return blobs
+
+def local_reference(value: str) -> bool:
+    return bool(LOCAL_PATH_RE.match(value.strip().strip("<>")))
+
+def forbidden_name(name: str) -> bool:
+    """A local database, lock or temporary index file by its name."""
+    return (name in (".sb.lock", "index.db") or name.startswith(("index.db-", ".index.db."))
+            or name.endswith((".db", ".sqlite", ".sqlite3")))
+
+def share_findings(vault: Path, project_root: Path | None = None) -> tuple[list, list, int]:
+    """(blockers, hints, tracked file count) of the bundle's publication candidate (spec 0006 C1).
+
+    Reads only the Git index: tracked paths and staged contents, never working-tree files and
+    never personal/ contents. Findings are (bundle-relative path, category); no found value is
+    returned. Raises ValueError without git, outside a repository or with unresolved conflicts.
+    """
+    vault = vault.resolve()
+    top = Path(git(vault, "rev-parse", "--show-toplevel").decode().strip()).resolve()
+    prefix = vault.relative_to(top).as_posix() if vault != top else ""
+    entries: dict[str, tuple[str, str]] = {}
+    for record in git(top, "ls-files", "--cached", "--stage", "-z").split(b"\0"):
+        if not record:
+            continue
+        meta, _, path = record.decode("utf-8", errors="surrogateescape").partition("\t")
+        mode, sha, stage = meta.split(" ")
+        if stage != "0":
+            raise ValueError("the Git index has unresolved merge conflicts; resolve them first")
+        entries[path] = (mode, sha)
+    root = (project_root.expanduser() if project_root else vault.parent).resolve()
+    root_rel = os.path.relpath(root, top).replace(os.sep, "/")
+    root_rel = None if root_rel.startswith("..") else ("" if root_rel == "." else root_rel)
+    start = f"{prefix}/" if prefix else ""
+    bundle = {path[len(start):]: entry for path, entry in entries.items() if path.startswith(start)}
+    if "index.md" not in bundle and "schema.md" not in bundle:
+        raise ValueError("the Git index holds no second-brain bundle here; stage its index.md or schema.md")
+    blockers: set[tuple[str, str]] = set()
+    hints: set[tuple[str, str]] = set()
+    readable, archive_texts = [], []
+    for rel, (mode, sha) in bundle.items():
+        parts, name = rel.split("/"), rel.rsplit("/", 1)[-1]
+        if parts[0] == "personal":
+            blockers.add((rel, "personal"))  # First: the path alone blocks, and its name is withheld.
+        elif forbidden_name(name):
+            blockers.add((rel, "database"))
+        elif mode == "120000":
+            blockers.add((rel, "symlink"))
+        elif parts[0] in ("_raw", "raw", ".history"):
+            hints.add((rel, "archive"))
+            if name.endswith((".md", ".txt")):
+                archive_texts.append((rel, sha))  # Prior page bytes can still hold a local path.
+        elif name.endswith(".md"):
+            readable.append((rel, sha))
+    shas = [sha for _, sha in readable + archive_texts]
+    blobs = git_blobs(top, shas) if shas else {}
+    for rel, sha in archive_texts:
+        if FILE_URI_RE.search(blobs[sha].decode("utf-8", errors="replace")):
+            blockers.add((rel, "local"))
+
+    def local_value(value: str) -> bool:
+        """A local reference, or an absolute path that is not an OKF bundle-root path in the index."""
+        value = value.strip().strip("<>")
+        if local_reference(value):
+            return True
+        return value.startswith("/") and not value.startswith("//") and f"{start}{value.lstrip('/')}" not in entries
+
+    now = dt.datetime.now(dt.timezone.utc)
+    for rel, sha in readable:
+        text = blobs[sha].decode("utf-8", errors="replace")
+        front = re.match(r"^---\s*\n(.*?)\n---\s*\n?", text, re.S)
+        meta = front.group(1) if front else ""
+        fields = _frontmatter_fields(meta.splitlines())
+        values = re.findall(r'"((?:[^"\\]|\\.)*)"|\'([^\']*)\'|:[ \t]+([^\s,{}\[\]"\']+)', meta)
+        if FILE_URI_RE.search(text) or any(local_value(v) for group in values for v in group if v):
+            blockers.add((rel, "local"))
+        stale = parse_instant(fields.get("stale_after", "")) if fields.get("stale_after") else None
+        if stale and now >= stale:
+            hints.add((rel, "stale"))
+        body = text[front.end():] if front else text
+        capture = (rel.split("/")[0] == "sources" and not rel.endswith("index.md")) or fields.get("type") == "source"
+        # A capture quotes its source; only the links `capture` generated after it count.
+        linked = body[len(strip_capture_tail(body)):] if capture else body
+        tail_lines = linked.strip().split("\n")
+        original_bullets = []  # The bullets of the generated `## Original` section, in order.
+        if capture and tail_lines[:2] == ["## Original", ""]:
+            for line in tail_lines[2:]:
+                if not line.startswith("- "):
+                    break
+                original_bullets.append(line)
+        address = fields.get("source_address", "")
+        expected = None
+        if capture and fields.get("source_id") and address.startswith("repo:"):
+            # The declared original is part of the candidate: it must be a tracked regular file.
+            expected = posixpath.join(root_rel, address[5:]) if root_rel is not None else None
+            if expected is None or entries.get(expected, ("",))[0] not in ("100644", "100755"):
+                blockers.add((rel, "original"))
+            elif forbidden_name(posixpath.basename(expected)) or expected.startswith(f"{start}personal/"):
+                blockers.add((rel, "original-private"))
+            # The first Original bullet `capture` writes holds the one link to that file; a second one,
+            # the preserved copy in _raw/ (--archive-original), is checked like any other link below.
+            first = ANY_LINK_RE.findall(original_bullets[0]) if original_bullets else []
+            raw_target = first[0][1].strip("<>") if len(first) == 1 else ""
+            # A literal `#` or `?` would make Markdown read a fragment or query: never the exact file.
+            target = urllib.parse.unquote(raw_target) if raw_target and not re.search(r"[#?]", raw_target) else ""
+            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(f"{start}{rel}"), target)) if target else ""
+            if resolved != expected or len(original_bullets) > 2:
+                blockers.add((rel, "original-link"))
+            linked = linked.replace(original_bullets[0], "", 1) if original_bullets else linked
+        for line in markdown_outside_code(linked).splitlines():
+            for match in ANY_LINK_RE.finditer(line):
+                target = match.group("destination").strip("<>")
+                if local_reference(target):
+                    blockers.add((rel, "local"))
+                    continue
+                if target.lower().startswith("repo:"):
+                    blockers.add((rel, "outside"))  # Only the generated relative original link may leave.
+                    continue
+                if target.startswith("#") or EXTERNAL_SCHEME_RE.match(target):
+                    continue
+                path = urllib.parse.unquote(target.split("#", 1)[0].split("?", 1)[0])
+                base = posixpath.dirname(f"{start}{rel}")
+                joined = posixpath.normpath(f"{start}{path.lstrip('/')}" if path.startswith("/")
+                                            else posixpath.join(base, path))
+                joined = "" if joined == "." else joined
+                inside = (joined == prefix or joined.startswith(start)) if start else not joined.startswith("..")
+                if inside:
+                    if joined not in entries and posixpath.join(joined, "index.md") not in entries:
+                        blockers.add((rel, "missing"))
+                    continue
+                blockers.add((rel, "outside"))  # The generated original bullet was checked and removed above.
+    return sorted(blockers), sorted(hints), len(bundle)
+
+def cmd_share(vault: Path, project_root: str | None) -> int:
+    """lint --share: block a publication candidate that would expose local or private material."""
+    try:
+        blockers, hints, count = share_findings(vault, Path(project_root) if project_root else None)
+    except ValueError as exc:
+        sys.exit(f"[sb] lint --share: {exc}")
+    print(f"[sb] lint --share: {len(blockers)} blocker(s), {len(hints)} hint(s) in {count} tracked bundle "
+          "file(s); checked the Git index, not the working tree")
+    private = sum(kind == "personal" for _, kind in blockers)
+    if private:  # Even a personal file name may be private; report the count only.
+        print(f"    blocker: personal/ — {private} {SHARE_BLOCKERS['personal']}(s); names withheld")
+    for rel, kind in blockers:
+        if kind != "personal":
+            print(f"    blocker: {rel} — {SHARE_BLOCKERS[kind]}")
+    for rel, kind in hints:
+        print(f"    hint: {rel} — {SHARE_HINTS[kind]}")
+    print("[sb] not checked: Git history, secrets in text, source rights; a human owner reviews before merge")
+    return 1 if blockers else 0
 
 def shingles(text: str, n: int = 3) -> set[tuple[str, ...]]:
     # Drop the H1: duplicates often have different titles but identical bodies.

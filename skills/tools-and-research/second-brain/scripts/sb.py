@@ -20,16 +20,17 @@ from sb_lib.common import (
     vault_lock,
     vault_root,
 )
+from sb_lib.graph import cmd_graph
 from sb_lib.index import (
     cmd_eval,
     cmd_index,
     cmd_search,
 )
-from sb_lib.graph import cmd_graph
 from sb_lib.maintenance import (
     cmd_dedup,
     cmd_lint,
     cmd_orphans,
+    cmd_share,
 )
 from sb_lib.selftest import cmd_selftest
 from sb_lib.write import (
@@ -134,6 +135,11 @@ def main() -> int:
                       help="reviewer actor: human:<id> only after a real human review, else agent:<id>")
     ap_lint = sub.add_parser("lint", help="broken links and OKF/health report; exits 1 on structural defects")
     ap_lint.add_argument("--fix", action="store_true", help="rebuild generated indexes and FTS only")
+    ap_lint.add_argument("--share", action="store_true",
+                         help="read-only check of the Git index before sharing: blocks tracked databases, "
+                              "personal/ files, local paths and links leaving the bundle; never prints values")
+    ap_lint.add_argument("--project-root",
+                         help="with --share: root for repo: originals (default: the bundle's parent)")
     sub.add_parser("orphans", help="files without inbound links; uncited captures listed first")
     ap_graph = sub.add_parser("graph", help="read-only relations: neighbors, path, impact, contradictions")
     ap_graph.add_argument("action", choices=("neighbors", "path", "impact", "contradictions"),
@@ -161,7 +167,8 @@ def main() -> int:
         if args.vault:
             sys.exit("[sb] selftest uses temporary bundles; drop --vault")
         return cmd_selftest()
-    if args.cmd != "init" and not is_bundle(vault):
+    # lint --share judges the Git index, so the working tree's bundle markers do not decide.
+    if args.cmd != "init" and not (args.cmd == "lint" and args.share) and not is_bundle(vault):
         sys.exit(f"[sb] no second-brain bundle at {vault}; check --vault and the working directory, "
                  f"or create it once with: sb.py --vault {vault} init")
     handler = {
@@ -175,7 +182,7 @@ def main() -> int:
         "capture": lambda: cmd_capture(vault, args),
         "idea": lambda: cmd_idea(vault, args.text, args),
         "verify": lambda: cmd_verify(vault, args.path, args.by),
-        "lint": lambda: cmd_lint(vault, args.fix),
+        "lint": lambda: (cmd_share(vault, args.project_root) if args.share else cmd_lint(vault, args.fix)),
         "orphans": lambda: cmd_orphans(vault),
         "graph": lambda: cmd_graph(vault, args.action, args.paths),
         "dedup": lambda: cmd_dedup(vault, args.threshold),
@@ -186,6 +193,8 @@ def main() -> int:
         args.body_text = read_body(args.body_file)
     if args.cmd == "retract":
         args.retract_value = read_retract_value()  # Same reason: read stdin before the lock.
+    if args.cmd == "lint" and (args.share and args.fix or args.project_root and not args.share):
+        sys.exit("[sb] lint: --share is read-only (no --fix); --project-root needs --share")
     try:
         if args.cmd == "capture":
             portable_preflight(vault, args)  # A refused source must not create even the lock file.
