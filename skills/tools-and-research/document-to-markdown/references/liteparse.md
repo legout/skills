@@ -45,6 +45,7 @@ Authority: [LiteParse CLI documentation](https://github.com/run-llama/liteparse)
 ## Rules
 
 - Local only: bundled Tesseract (the default). Never `--ocr-server-url` at a public endpoint.
+- `needs_ocr` does not mean a page has no text layer: sparse digital pages such as forms are flagged too, with reason `sparse-text`. Read `reasons`; only `scanned` marks a page without usable text.
 - `--ocr-language deu` for German. `.traineddata` downloads on first use (package/model installs are fine); air-gapped: `TESSDATA_PREFIX` → local tessdata dir.
 - Markdown reconstruction is heuristic: dense/multi-level tables and heavy multi-column layouts can render imperfectly. Use structural parsing for these pages; unresolved semantic failures go to [vision](vision.md). Tables as data belong to camelot ([tables.md](tables.md)).
 - Encrypted PDFs: `--password` exists, but the qpdf rule stands — decrypt once, then route normally.

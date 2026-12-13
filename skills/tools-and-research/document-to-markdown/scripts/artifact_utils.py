@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import traceback
 from datetime import UTC, datetime
 from importlib.metadata import version
 
@@ -26,22 +27,50 @@ def source_hash(source):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def write_run(output, source, engine, pages, seconds, settings, packages):
+def _write_run(output, source, engine, status, note, **fields):
     metadata = {
+        "status": status,
         "source": str(source),
         "source_sha256": source_hash(source),
         "recorded_at": datetime.now(UTC).isoformat(),
         "engine": engine,
-        "page_count": pages,
-        "elapsed_seconds": round(seconds, 3),
-        "settings": settings,
-        "versions": {name: version(name) for name in packages},
+        **fields,
         "remote_inference": False,
         "semantic_verification": "requires_source_review",
-        "note": "Candidate extraction, not a verified transcription. Initialization/downloads are included in elapsed time.",
+        "note": note,
     }
     (output / "run.json").write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def write_run(output, source, engine, pages, seconds, settings, packages):
+    _write_run(
+        output,
+        source,
+        engine,
+        "candidate",
+        "Candidate extraction, not a verified transcription. Initialization/downloads are included in elapsed time.",
+        page_count=pages,
+        elapsed_seconds=round(seconds, 3),
+        settings=settings,
+        versions={name: version(name) for name in packages},
+    )
+
+
+def fail_run(output, source, engine, error):
+    """Record the interruption and stop; partial files are not a reading view."""
+    _write_run(
+        output,
+        source,
+        engine,
+        "failed",
+        "Incomplete conversion. Partial files are kept for diagnosis, not as a reading view. Fix the cause and rerun into a fresh directory.",
+        error_type=type(error).__name__,
+    )
+    traceback.print_exc()
+    raise SystemExit(
+        f"{engine} candidate incomplete -> {output}; fix the cause and rerun into a fresh directory"
     )
 
 

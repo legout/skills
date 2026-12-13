@@ -11,6 +11,20 @@ page numbers. Helper markers refer to the supplied PDF: page 1 of an extracted
 subset must not become page 1 of the original final document. For targeted visual
 regions, retain the original page identity and crop box when assembling the result.
 
+## Choosing the route
+
+| Situation | Route |
+| --- | --- |
+| Digital pages and the text is enough | [anydoc](anydoc.md) |
+| Simple scan where only the wording matters | [liteparse](liteparse.md) or [RapidOCR](ocr.md) |
+| Scan with a form, selection marks or a table with empty cells | Docling |
+| Two independent regions side by side, such as two receipts | separate them first, then Docling on each region |
+
+Never run Docling's default mode on pages with usable digital text: it OCRs the
+whole page and can garble it; pass `--native-text` there. The candidate still
+needs the acceptance gate: look for merged regions, tables flattened to text
+lines and dropped text.
+
 ## Docling: default for printed structure
 
 ```sh

@@ -18,7 +18,7 @@ npm install -g @firecrawl/anydoc                   # permanent `anydoc` command
 | 0 | candidate converted | inspect content/structure against source; not semantic acceptance |
 | 1 | could not convert | try markitdown (fallbacks.md), then report failure |
 | 2 | usage error | fix invocation |
-| 3 | PDF pages need OCR | choose lightweight OCR or structural parsing by page layout ([ocr.md](ocr.md)) |
+| 3 | PDF pages need OCR | choose lightweight OCR or structural parsing by page layout ([ocr.md](ocr.md)); never `--ocr hosted` |
 
 Failures print one `anydoc: <message>` line to stderr. The CLI never prompts.
 
@@ -45,6 +45,6 @@ Notes:
 - Python: `import anydoc; anydoc.to_markdown("report.docx")`
 - Rust: `cargo add anydoc`
 
-Never use the hosted OCR option (`--ocr hosted` / `ocr: 'hosted'`) — it uploads the whole document, not just scanned pages. This skill's OCR leg is local RapidOCR instead.
+Never use the hosted OCR option (`--ocr hosted` / `ocr: 'hosted'`) — it uploads the whole document, not just scanned pages. Exit 3 is a routing signal, not a reason to add that flag: `--help` shows `anydoc scan.pdf --ocr hosted` as an example, and the mode runs without an API key. This skill's OCR leg is local RapidOCR instead.
 
 Check installed `--help` for version-specific options; the [canonical anydoc documentation](https://github.com/firecrawl/anydoc) describes the local/hosted boundary.

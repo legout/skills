@@ -89,7 +89,8 @@ Other document routes are unchanged:
   [anydoc reference](references/anydoc.md).
 - Mixed text/scan PDF with simple layouts: preserve native pages with
   [liteparse](references/liteparse.md); send complex regions to structural parsing.
-- HTML/IPYNB/MSG/ZIP/JSON/XML: [markitdown fallback](references/fallbacks.md).
+- HTML/IPYNB/MSG/JSON/XML: [markitdown fallback](references/fallbacks.md); `.zip`:
+  list and extract first, then route each member (same reference).
 - Encrypted PDF: decrypt once with qpdf, then apply the same routing and checks.
 - Requested fields/tables as JSON/CSV: discover `document-extract`; it owns the
   data deliverable and hands workbook delivery to `xlsx`. If missing, request that
@@ -132,6 +133,8 @@ code, a confidence average, or the structural checker.
   another path. Do not replace an existing user file without authorization.
 - Helpers produce candidate folders, not the final approved reading view. Keep raw
   engine outputs/metadata separate from reviewed Markdown and editorial notes.
+  Treat a candidate folder as incomplete when its `run.json` is missing or says
+  `status: failed`; its partial files serve diagnosis, not as a reading view.
 - Use GFM headings, tables and task lists; HTML tables are acceptable for merged
   cells. Read independent page regions sequentially if Markdown cannot retain the
   original side-by-side geometry. Preserve original numbering where present.
@@ -141,7 +144,8 @@ code, a confidence average, or the structural checker.
   in a sidecar. Tool-produced confidence is not a semantic-certification score.
 
 Run bundled scripts with `uv run --script <skill-dir>/scripts/<name>.py --help`.
-Dependencies are inline; adjacent lockfiles pin the heavier/new helper environments.
+Dependencies are inline; every helper that has dependencies carries an adjacent
+lockfile.
 
 - `convert_docling.py input.pdf candidate-dir` — local OCR/layout/tables.
 - `convert_mineru.py input.pdf candidate-dir --tier standard|basic|advanced` — local

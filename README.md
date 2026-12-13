@@ -176,7 +176,8 @@ bash tests/skills_test.sh
 python3 tests/drawio_skills_test.py
 # Office real-file checks require uv and LibreOffice; optional output directory keeps previews.
 uv run --no-project tests/office_skills_test.py
-# Synthetic PDF artifact/export checks; no private inputs or model inference required.
+# Synthetic PDF artifact/export checks and routing verdicts; no private inputs or model inference required.
+# The routing-verdict test needs npx/uvx and skips without them.
 uv run --script tests/document_to_markdown_test.py
 uv run --script tests/document_extract_test.py
 # Pinned-source integrity; add --strict-upstream for a deliberate freshness audit.

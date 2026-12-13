@@ -13,7 +13,7 @@ import argparse
 import time
 from pathlib import Path
 
-from artifact_utils import prepare_output, require_pdf, write_paged, write_run
+from artifact_utils import fail_run, prepare_output, require_pdf, write_paged, write_run
 
 
 def main() -> None:
@@ -26,7 +26,13 @@ def main() -> None:
     args = parser.parse_args()
     source = require_pdf(parser, args.pdf)
     output = prepare_output(args.output_dir)
+    try:
+        convert(args, source, output)
+    except Exception as error:
+        fail_run(output, source, "mineru", error)
 
+
+def convert(args, source, output) -> None:
     import truststore
 
     truststore.inject_into_ssl()

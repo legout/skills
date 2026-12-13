@@ -7,10 +7,12 @@
 #     "reportlab>=4.4",
 # ]
 # ///
-"""Focused artifact checks and synthetic PDF/image preparation; no private fixtures."""
+"""Focused artifact checks, routing verdicts and synthetic PDF/image preparation; no private fixtures."""
 
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -214,6 +216,162 @@ class ArtifactChecks(unittest.TestCase):
                 "crop_image.py", pages / "page-001.png", crop, "--box", 0, 0, 40, 30
             )
             self.assertNotEqual(again.returncode, 0)
+
+    def test_failed_structural_run_is_not_left_looking_like_a_candidate(self):
+        from reportlab.pdfgen import canvas
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pdf = base / "synthetic.pdf"
+            writer = canvas.Canvas(str(pdf))
+            writer.drawString(50, 750, "Synthetic page one")
+            writer.save()
+            # The first heavy dependency refuses to load. No parser or model is
+            # installed; the failure reaches the script through its real CLI.
+            stubs = base / "stubs"
+            stubs.mkdir()
+            (stubs / "truststore.py").write_text(
+                "def inject_into_ssl():\n"
+                "    raise RuntimeError('stubbed dependency failure')\n",
+                encoding="utf-8",
+            )
+            env = dict(os.environ, PYTHONPATH=str(stubs))
+            for script in ("convert_docling.py", "convert_mineru.py"):
+                with self.subTest(script=script):
+                    candidate = base / script.removesuffix(".py")
+                    result = subprocess.run(
+                        [sys.executable, str(SCRIPTS / script), str(pdf), str(candidate)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        env=env,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    record = json.loads((candidate / "run.json").read_text())
+                    self.assertEqual(record["status"], "failed")
+                    self.assertEqual(record["error_type"], "RuntimeError")
+                    self.assertEqual(
+                        record["source_sha256"],
+                        hashlib.sha256(pdf.read_bytes()).hexdigest(),
+                    )
+                    self.assertIn("stubbed dependency failure", result.stderr)
+                    self.assertIn("rerun into a fresh directory", result.stderr)
+                    self.assertFalse((candidate / "document.md").exists())
+
+    def test_helpers_with_dependencies_have_a_current_lock(self):
+        import tomllib
+
+        for script in sorted(SCRIPTS.glob("*.py")):
+            lines = script.read_text(encoding="utf-8").splitlines()
+            dependencies = []
+            if "# /// script" in lines:
+                start = lines.index("# /// script")
+                header = [line[2:] for line in lines[start + 1 : lines.index("# ///", start)]]
+                dependencies = tomllib.loads("\n".join(header)).get("dependencies", [])
+            if not dependencies:
+                continue
+            with self.subTest(script=script.name):
+                lock = script.with_name(script.name + ".lock")
+                self.assertTrue(lock.is_file(), f"{lock.name} is missing")
+                result = subprocess.run(
+                    ["uv", "lock", "--check", "--script", str(script)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(
+        shutil.which("npx") and shutil.which("uvx"), "routing verdicts need npx and uvx"
+    )
+    def test_routing_verdicts_match_the_documented_contract(self):
+        """anydoc.md and liteparse.md route on these exit codes and per-page verdicts."""
+        from PIL import Image, ImageDraw
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfgen import canvas
+
+        tools = {
+            "anydoc": ["npx", "-y", "@firecrawl/anydoc"],
+            "liteparse": ["uvx", "--from", "liteparse", "lit"],
+        }
+        for name, command in tools.items():
+            probe = subprocess.run(
+                command + ["--version"],
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=False,
+            )
+            if probe.returncode:
+                self.skipTest(f"{name} is not retrievable: {probe.stderr.strip()[:200]}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+
+            def digital_page(writer):
+                for number in range(10):
+                    writer.drawString(
+                        50,
+                        750 - 18 * number,
+                        f"Synthetic digital line {number + 1}: the net total is 12,00 EUR.",
+                    )
+
+            scan_image = base / "scan.png"
+            with Image.new("RGB", (1240, 1754), "white") as page:
+                ImageDraw.Draw(page).text((100, 200), "SCANNED PAGE", fill="black")
+                page.save(scan_image)
+            writer = canvas.Canvas(str(base / "digital.pdf"), pagesize=(595, 842))
+            digital_page(writer)
+            writer.save()
+            writer = canvas.Canvas(str(base / "scan.pdf"), pagesize=(595, 842))
+            writer.drawImage(ImageReader(str(scan_image)), 0, 0, width=595, height=842)
+            writer.save()
+            writer = canvas.Canvas(str(base / "mixed.pdf"), pagesize=(595, 842))
+            digital_page(writer)
+            writer.showPage()
+            writer.drawImage(ImageReader(str(scan_image)), 0, 0, width=595, height=842)
+            writer.save()
+            # Pages that need OCR, page by page, from how the files were built.
+            documents = {
+                "digital": (base / "digital.pdf", [False]),
+                "scan": (base / "scan.pdf", [True]),
+                "mixed": (base / "mixed.pdf", [False, True]),
+            }
+
+            for name, (path, expected) in documents.items():
+                with self.subTest(tool="anydoc", document=name):
+                    result = subprocess.run(
+                        tools["anydoc"] + [str(path)],
+                        capture_output=True,
+                        text=True,
+                        timeout=300,
+                        check=False,
+                    )
+                    # anydoc converts the whole file or refuses it with exit 3.
+                    self.assertEqual(result.returncode, 3 if any(expected) else 0, result.stderr)
+                    if any(expected):
+                        self.assertRegex(result.stderr, r"need(s)? OCR")
+                        self.assertEqual(result.stdout, "")
+                    else:
+                        self.assertIn("Synthetic digital line 1", result.stdout)
+                with self.subTest(tool="liteparse", document=name):
+                    result = subprocess.run(
+                        tools["liteparse"]
+                        + ["is-complex", str(path), "--compact"],
+                        capture_output=True,
+                        text=True,
+                        timeout=600,
+                        check=False,
+                    )
+                    # One verdict per page; a non-zero exit when any page is flagged.
+                    if any(expected):
+                        self.assertNotEqual(result.returncode, 0)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    verdicts = json.loads(result.stdout)
+                    self.assertEqual([verdict["needs_ocr"] for verdict in verdicts], expected)
+                    for verdict, flagged in zip(verdicts, expected, strict=True):
+                        self.assertEqual("scanned" in verdict["reasons"], flagged)
 
 
 if __name__ == "__main__":
