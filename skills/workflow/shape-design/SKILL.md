@@ -39,7 +39,7 @@ Present the question and cheapest valid probe in 2–3 sentences, then get appro
 
 ## Bounded change
 
-Use the bounded handoff in `planning-contract`: show one observable example and what is out of scope. An issue that already has the owner's approval for that outcome needs no second design. Run the capture checkpoint proportionately; do not mutate without explicit approval. Hand the approved source on: in a Foreman project (`.foreman/profile` exists) to the Foreman (`/factory-job` for one bounded change, `/to-issues` for a plan); otherwise ask the owner how to execute it. Do not implement it here.
+Use the bounded handoff in `planning-contract`: show one observable example and what is out of scope. An issue that already has the owner's approval for that outcome needs no second design. Run the capture checkpoint proportionately; do not mutate without explicit approval. Hand the approved source on: in a Foreman project (`.foreman/profile` exists) to the Foreman (`/foreman-job` for one bounded change, `/to-issues` for a plan); otherwise ask the owner how to execute it. Do not implement it here.
 
 ## Architectural change
 

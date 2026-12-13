@@ -11,7 +11,7 @@ Write for an implementer with no conversational context. Specifications own beha
 
 ## Artifact policy
 
-- For one bounded change under one owner, skip a plan file and pass the approved in-chat design directly to its executor: the Foreman (`/factory-job`) in a Foreman project (`.foreman/profile` exists), otherwise the owner's chosen route; the capture-checkpoint outcome still applies proportionately.
+- For one bounded change under one owner, skip a plan file and pass the approved in-chat design directly to its executor: the Foreman (`/foreman-job`) in a Foreman project (`.foreman/profile` exists), otherwise the owner's chosen route; the capture-checkpoint outcome still applies proportionately.
 - For architectural or multi-step work, write the smallest plan that exposes dependencies, ownership, integration order, and verification.
 - Split independent subsystems into separate plans instead of producing one huge plan.
 - When a plan file is needed, use the [`planning-contract`](../planning-contract/SKILL.md) filename convention `YYYY-MM-DD-NNNN-slug.md`. Reuse the source specification's exact prefix for its plan; otherwise allocate the next number from the shared sequence across the project's specs and plans directories (`project/specs/` and `project/plans/`; legacy `docs/specs/` and `docs/plans/`).
