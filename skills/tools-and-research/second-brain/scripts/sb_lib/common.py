@@ -25,6 +25,29 @@ FTS_COLUMNS = ("path", "title", "type", "tags", "status", "stale_after", "verifi
 def fts_layout(con: sqlite3.Connection) -> tuple[str, ...]:
     return tuple(row[1] for row in con.execute("PRAGMA table_info(notes)"))
 
+# One row per heading section (spec 0006 B2); aliases fill only a file's first passage.
+PASSAGE_COLUMNS = ("path", "anchor", "kind", "status", "heading", "body", "aliases")
+# Partial-word fallback; same rowid as passages. shortcut: duplicates passage text, upgrade to
+# an external-content table if index size matters.
+TRIGRAM_COLUMNS = ("heading", "body", "aliases")
+# Literal DDL; keep the column lists in step with the tuples above.
+PASSAGES_DDL = ("CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts5(path UNINDEXED, anchor UNINDEXED, "
+                "kind UNINDEXED, status UNINDEXED, heading, body, aliases, tokenize='porter unicode61')")
+TRIGRAM_DDL = ("CREATE VIRTUAL TABLE IF NOT EXISTS passages_trigram USING fts5(heading, body, aliases, "
+               "tokenize='trigram')")
+
+def passage_layout(con: sqlite3.Connection) -> tuple[str, ...]:
+    return tuple(row[1] for row in con.execute("PRAGMA table_info(passages)"))
+
+def has_trigram(con: sqlite3.Connection) -> bool:
+    """Whether this SQLite build has the FTS5 trigram tokenizer (SQLite 3.34+)."""
+    try:
+        con.execute("CREATE VIRTUAL TABLE temp.sb_trigram_probe USING fts5(x, tokenize='trigram')")
+        con.execute("DROP TABLE temp.sb_trigram_probe")
+        return True
+    except sqlite3.OperationalError:
+        return False
+
 RESERVED = {"index.md", "log.md", "schema.md"}
 
 PAGE_FOLDERS = {
@@ -93,6 +116,7 @@ def connect(vault: Path, target: Path | None = None) -> sqlite3.Connection:
             "CREATE VIRTUAL TABLE IF NOT EXISTS notes USING fts5("
             + ", ".join(FTS_COLUMNS) + ", tokenize='porter unicode61')"
         )
+        con.execute(PASSAGES_DDL)
     except sqlite3.OperationalError as exc:
         con.close()
         sys.exit(f"[sb] FTS5 unavailable ({exc}). Grep fallback: rg -i <term> {vault}")
@@ -163,7 +187,8 @@ def parse_note(path: Path, vault: Path) -> dict:
     ntype = fields.get("type", "")
     status = "" if ntype == "source" else fields.get("status") or "stable"
     return {
-        "path": str(path.relative_to(vault)),
+        # POSIX form on every OS, so `personal/%` filters and printed paths match on Windows too.
+        "path": path.relative_to(vault).as_posix(),
         "title": (title_m.group(1).strip() if title_m else path.stem),
         "type": ntype,
         "tags": fields.get("tags", ""),
@@ -212,15 +237,133 @@ def bundle_path(vault: Path, raw: str) -> Path:
             return resolved
     return (vault / given).resolve()
 
-def md_links(text: str) -> list[tuple[str, str]]:
-    """Markdown file links outside code; external URLs and anchors are filtered."""
+def md_link_targets(text: str) -> list[tuple[str, str, str]]:
+    """(label, file path, fragment) of Markdown file links outside code; URLs and in-page anchors are filtered."""
     out = []
     for line in markdown_outside_code(text).splitlines():
         for match in LINK_RE.finditer(line):
             target = match.group("destination").strip("<>")
-            if not target.startswith("#") and not EXTERNAL_SCHEME_RE.match(target):
-                out.append((match.group("label"), target.split("#", 1)[0]))
-    return [(label, target) for label, target in out if target]
+            if target.startswith("#") or EXTERNAL_SCHEME_RE.match(target):
+                continue
+            path, hashed, fragment = target.partition("#")
+            if path:
+                # An explicit but empty `#` stays visible, so it is not read as a page-level link.
+                out.append((match.group("label"), path, fragment if fragment or not hashed else EMPTY_FRAGMENT))
+    return out
+
+# Marks `file.md#` with nothing after the hash; never a valid heading anchor.
+EMPTY_FRAGMENT = "\0"
+
+def md_links(text: str) -> list[tuple[str, str]]:
+    """Markdown file links outside code; external URLs and anchors are filtered."""
+    return [(label, path) for label, path, _ in md_link_targets(text)]
+
+ATX_HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
+def strip_capture_tail(body: str) -> str:
+    """Body without the generated `## Original` (and optional `## Previous capture`) tail.
+
+    Line by line from the end, so a quoted section in the captured text never counts and
+    no input can make the check slow: blank lines, the optional previous-capture block
+    (heading, blank, one bullet), then `## Original`, a blank line and one or more bullets.
+    """
+    lines = body.rstrip().split("\n")
+    end = len(lines)
+    if end >= 3 and lines[end - 3] == "## Previous capture" and lines[end - 2] == "" \
+            and lines[end - 1].startswith("- "):
+        end -= 3
+        while end and lines[end - 1] == "":
+            end -= 1
+    bullets = end
+    while bullets and lines[bullets - 1].startswith("- "):
+        bullets -= 1
+    if bullets < end and bullets >= 2 and lines[bullets - 1] == "" and lines[bullets - 2] == "## Original":
+        return "\n".join(lines[:bullets - 2])
+    return body
+
+def previous_capture_link(text: str) -> str | None:
+    """Link target of the generated trailing `## Previous capture` section, never a quoted one."""
+    lines = text.rstrip().split("\n")
+    if len(lines) >= 3 and lines[-3] == "## Previous capture" and lines[-2] == "":
+        links = md_link_targets(lines[-1])
+        if lines[-1].startswith("- ") and len(links) == 1:
+            return links[0][1]
+    return None
+
+# `deprecate` writes the successor title verbatim, so it may hold brackets: anchor on the
+# end instead, where the target is a quoted relative path without `)` and a timestamp follows.
+SUPERSEDED_LINE_RE = re.compile(r"^Superseded by \[.*\]\(([^()\s]+)\) \(\d{4}-\d{2}-\d{2}T[\d:]+Z\)\.$")
+
+def superseded_by_link(text: str) -> str | None:
+    """Link target of the trailing `Superseded by [...](...) (time).` line `deprecate` appends."""
+    last = text.rstrip().split("\n")[-1]
+    match = SUPERSEDED_LINE_RE.match(last)
+    return match.group(1) if match else None
+
+def strip_superseded_footer(text: str) -> str:
+    """Text without the generated trailing `Superseded by` line; it is history, not a claim."""
+    return text.rstrip()[: text.rstrip().rfind("\n")] if superseded_by_link(text) else text
+
+def heading_anchor(heading: str) -> str:
+    """Second Brain anchor rule (spec 0006 B1): trim, lowercase, keep letters, digits,
+    spaces, '-' and '_', then turn every space into '-'."""
+    kept = "".join(c for c in heading.strip().lower() if c.isalnum() or c in " -_")
+    return kept.replace(" ", "-")
+
+def source_sections(text: str, capture: bool = False) -> list[tuple[str, str]]:
+    """(heading, text) for each ATX heading section outside fenced code; text before
+    the first heading has an empty heading.
+
+    For a capture only the captured source counts: no frontmatter, no generated title
+    (its section gets an empty heading) and no generated `## Original`/`## Previous capture`.
+    """
+    front = re.match(r"^---\s*\n.*?\n---\s*\n?", text, re.S)
+    body = text[front.end():] if front else text
+    if capture:
+        body = strip_capture_tail(body)
+    raw = body.lstrip("\r\n").splitlines()
+    masked, _ = _mask_fenced_code("\n".join(raw))
+    sections: list[tuple[str, str]] = []
+    heading, start = "", 0
+    for i, line in enumerate(masked):
+        match = ATX_HEADING_RE.match(line)
+        if match:
+            sections.append((heading, "\n".join(raw[start:i]).strip()))
+            title = capture and i == 0 and match.group(1) == "#"  # The title `capture` writes.
+            heading, start = ("" if title else (match.group(2) or "").strip()), i + 1
+    sections.append((heading, "\n".join(raw[start:]).strip()))
+    return [(h, b) for h, b in sections if h or b]
+
+def capture_anchors(text: str) -> dict[str, int]:
+    """How often each heading anchor occurs in a capture's source text (see source_sections)."""
+    counts: dict[str, int] = {}
+    for heading, _ in source_sections(text, capture=True):
+        anchor = heading_anchor(heading)
+        if anchor:
+            counts[anchor] = counts.get(anchor, 0) + 1
+    return counts
+
+def note_kind(meta: dict) -> str:
+    """capture, page or note for a parse_note result."""
+    top = Path(meta["path"]).parts[0]
+    if top == "sources" or meta["type"] == "source":
+        return "capture"
+    return "page" if top.casefold() in {f.casefold() for f in PAGE_FOLDERS.values()} else "note"
+
+def passage_rows(vault: Path, metas: list[dict]) -> list[tuple[str, ...]]:
+    """PASSAGE_COLUMNS rows for the given notes. An empty or repeated heading anchor is
+    stored as '': the passage stays searchable but is not citable as an evidence anchor."""
+    rows = []
+    for meta in metas:
+        kind = note_kind(meta)
+        text = (vault / meta["path"]).read_text(encoding="utf-8", errors="replace")
+        sections = source_sections(text, capture=kind == "capture")
+        anchors = [heading_anchor(heading) for heading, _ in sections]
+        for i, (heading, body) in enumerate(sections):
+            anchor = anchors[i]
+            unique = anchor if anchor and anchors.count(anchor) == 1 else ""
+            rows.append((meta["path"], unique, kind, meta["status"], heading, body,
+                         meta["aliases"] if i == 0 else ""))
+    return rows
 
 def _mask_fenced_code(text: str) -> tuple[list[str], bool]:
     fence: tuple[str, int] | None = None

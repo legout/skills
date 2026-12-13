@@ -35,6 +35,48 @@ source_version: "3"             # only when supplied
 
 A portable capture has no `original_uri` and no local path anywhere. Its `## Original` section links a `repo:` file relatively (`../../../docs/rules.pdf` from `knowledge/sources/<day>/`) and names other addresses as text. `## Previous capture` links the latest earlier capture with the same `source_id`. Captures without `source_id` keep the earlier format and chain by `source_uri`.
 
+## Evidence anchor
+
+A claim cites the passage it rests on with a relative Markdown link to a capture plus a heading anchor, and the original location as plain text beside it:
+
+```markdown
+YF stands for Bad Neustadt ([102_IN_38, Tabelle 2](../sources/2026-12-11/102-in-38.md#tabelle-2-werkskennungen), p. 4).
+```
+
+- **Anchor rule:** take the heading text, trim it, lowercase it, keep letters (umlauts and other non-ASCII letters too), digits, spaces, `-` and `_`, drop everything else, then turn every space into `-`. `Prüfung:  Maß_A-1!` becomes `prüfung--maß_a-1`; consecutive spaces stay consecutive hyphens.
+- **Counted headings:** ATX headings (`#` to `######`) of the captured text. Headings in fenced code, the generated title, `## Original` and `## Previous capture` do not count.
+- **Unique:** the anchor must occur exactly once in that capture. `add` and `page` refuse a missing or duplicate anchor; `lint` reports one as a structural defect. Renderer numbering (`-1`, `-2`) does not disambiguate.
+- **Identity:** capture file plus anchor. A v1 anchor keeps pointing at v1 after a v2 capture; `lint` reports the newer version, nothing is rewritten. A revision that drops an anchor needs `--drop-evidence`.
+- A capture link without a fragment is an older page-level citation and stays valid; links to other files are navigation.
+- **Renderers:** for headings with letters, digits, umlauts, `:`, `!`, `(`, `)`, `&`, `+`, `/`, `.` and repeated spaces the rule matches GitLab's documented heading-anchor rule and GitHub's `github-slugger` (both keep non-ASCII letters and do not collapse hyphens). Both renderers number duplicate headings instead of refusing them; second-brain refuses them. Emoji and other symbols may be treated differently; avoid them in cited headings.
+
+## Passages
+
+`index` splits every indexed file at its ATX headings (outside fenced code) into passages; a capture's generated title, `## Original` and `## Previous capture` are not passages. `search --passages` prints `path#anchor`, the heading, the origin (`capture`, `note` or `page`), review state (`human-verified`, `machine-verified`, `draft`, `deprecated`, `STALE`, `newer than index`) and a snippet. A passage whose heading is empty or repeated in its file has no anchor: it is findable, but not citable. A file's aliases are searchable through its first passage.
+
+A plain word of at least four letters that matches no passage under the active filters is also looked up as part of longer words (FTS5 `trigram`, SQLite 3.34+); such hits follow the regular ones and are marked `partial word`. Words with digits, `_` or punctuation (codes, identifiers) stay exact. Without `trigram` the index has no fallback table and `search --passages` says so once. An index without the passage table needs one authorized `index` run.
+
+## Relations
+
+A page or note may end its claims with a typed relations section; plain links stay valid:
+
+```markdown
+## Relations
+
+- depends_on: [Plant codes](../references/plant-codes.md)
+- applies_to: [Rules, Tabelle 2](../sources/2026-12-11/rules.md#tabelle-2-werkskennungen)
+```
+
+| Type | Meaning | Followed by `graph impact` |
+|---|---|---|
+| `defined_by`, `derived_from`, `depends_on` | this file rests on the target | yes, from target to this file |
+| `contradicts` | an open conflict with the target | no; `graph contradictions` |
+| `applies_to`, `related_to` | navigation | no |
+
+`supersedes` is not declared: it comes from the existing chains (`## Previous capture`, `Superseded by`). Evidence anchors in the text and internal `## Sources` links count as `cites` and are followed like dependencies; other links and `## Related` are navigation. An anchor on a relation target never turns it into a `cites` edge. Targets are relative Markdown files in the bundle, never an index, the log or `personal/`; a target anchor must be valid. `add` and `page` refuse an unknown type or target, `lint` reports one.
+
+`graph impact <file>` walks from the changed file to everything resting on it and from a newer version to the older ones it supersedes, so users of an older version are found too; the reverse direction never applies. Each file to recheck is printed once with its shortest reason, e.g. `v2 -supersedes-> v1 <-cites- page`. `graph neighbors`, `graph path` and `graph contradictions` read the same edges. All four read Markdown directly and need no index; `personal/` is never part of the graph.
+
 ## Aliases
 
 `aliases: ["bill of materials", "BOM"]` on a maintained page. Indexed for search; set with `page --alias`, kept when omitted, replaced when given, cleared with `--alias ''`.

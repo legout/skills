@@ -52,6 +52,8 @@ from .index import (
     cmd_index,
 )
 from .maintenance import (
+    citation_problems,
+    citation_set,
     uncited_captures,
 )
 
@@ -72,6 +74,18 @@ def mutable_note(vault: Path, rel: str, *, allow_source: bool = False) -> Path:
 def top_folder(vault: Path, target: Path) -> str:
     # Case-insensitive file systems (APFS, NTFS) accept CONCEPTS/x.md for concepts/x.md.
     return target.relative_to(vault).parts[0].casefold()
+
+def check_citations(vault: Path, src: Path, body: str) -> None:
+    """Raise ValueError for a missing or ambiguous evidence anchor or an invalid `## Relations` entry."""
+    # graph imports maintenance; import late, once needed.
+    from .graph import relation_problems
+
+    problems = citation_problems(vault, src, body)
+    if problems:
+        raise ValueError("invalid evidence anchor: " + "; ".join(problems))
+    problems = relation_problems(vault, src, body)
+    if problems:
+        raise ValueError("invalid relation: " + "; ".join(problems))
 
 def reject_wikilinks(body: str) -> None:
     found = WIKILINK_RE.findall(markdown_outside_code(body))
@@ -166,6 +180,10 @@ def cmd_add(vault: Path, args: argparse.Namespace) -> int:
     except ValueError as exc:
         sys.exit(f"[sb] invalid Markdown body: {exc}")
     reject_wikilinks(body)
+    try:
+        check_citations(vault, note, body)
+    except ValueError as exc:
+        sys.exit(f"[sb] {exc}")
     if args.status != "draft":
         for label, target in md_links(body):
             resolved = resolve_link(vault, note, target).resolve()
@@ -271,6 +289,10 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
         resolved = resolve_link(vault, page, target).resolve()
         if not resolved.is_relative_to(vault) or not resolved.is_file():
             sys.exit(f"[sb] page link target not found: [{label}]({target})")
+    try:
+        check_citations(vault, page, body)
+    except ValueError as exc:
+        sys.exit(f"[sb] {exc}")
     related: list[str] = []
     for rel in dict.fromkeys(args.related):
         target = related_target(vault, rel, exclude=page)
@@ -282,9 +304,12 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
     if old is not None and not args.drop_evidence:
         old_related, old_sources = evidence_set(old.decode("utf-8", errors="replace"))
         new_related = {link.split("](", 1)[1].rstrip(")") for link in related}
+        # An evidence anchor (capture#heading) in the old body counts as evidence too.
+        lost_citations = (citation_set(vault, page, old.decode("utf-8", errors="replace"))
+                          - citation_set(vault, page, body))
         removed = sorted(
             {urllib.parse.unquote(os.path.normpath(os.path.join(page.parent.relative_to(vault), p)))
-             for p in old_related - new_related} | (old_sources - set(args.source)))
+             for p in old_related - new_related} | (old_sources - set(args.source)) | lost_citations)
         if removed:
             sys.exit("[sb] revision would remove evidence: " + ", ".join(removed)
                      + "; pass it again, or add --drop-evidence to withdraw it")

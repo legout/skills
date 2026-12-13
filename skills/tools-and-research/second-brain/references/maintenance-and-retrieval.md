@@ -43,6 +43,16 @@ None of these judge readability, source support or integration. A read-only requ
 
 Content maintenance: look for unsupported claims, unintegrated sources, disagreements and outdated syntheses; recheck `lint`'s expired paths and changeable facts against evidence, and check whether a decision's *Revisit when* condition has occurred. Missing evidence does not prove a claim false. Propose before writing when the exploration contract requires approval.
 
+## Find the passage and trace a change
+
+```bash
+uv run <skill-dir>/scripts/sb.py --vault knowledge search "Haltemoment" --passages   # path#anchor of the section
+uv run <skill-dir>/scripts/sb.py --vault knowledge graph impact sources/YYYY-MM-DD/rules-2.md
+uv run <skill-dir>/scripts/sb.py --vault knowledge graph contradictions
+```
+
+Open the passage instead of the whole capture; quote it untranslated. A `partial word` hit is a lead, not a match: read it before citing. After a source changes, `graph impact` on the new capture lists the pages and playbooks resting on it or on an older version, each with its reason; recheck them against the new text, then revise or defer. It is not a SQL or foreign-key check, and navigation links are never impacts ([formats](formats.md#relations)).
+
 ## Evaluate real retrieval questions
 
 Only with owner approval: keep JSONL cases outside the vault, one real question and at least one acceptable bundle-relative path per line, phrased as an agent would type it into `search`.
@@ -55,7 +65,7 @@ Only with owner approval: keep JSONL cases outside the vault, one real question 
 uv run <skill-dir>/scripts/sb.py --vault knowledge eval /path/to/cases.jsonl
 ```
 
-`eval` is read-only and ranks like `search`. A miss may lie in the query, gold choice, sources or index. Scores measure retrieval, not claim correctness. Never invent cases, reindex a real vault or claim improvement without approval and measurement.
+`eval` is read-only and ranks pages like `search`; it does not score passages, so check passage and quotation with `search --passages`. A miss may lie in the query, gold choice, sources or index. Scores measure retrieval, not claim correctness. Never invent cases, reindex a real vault or claim improvement without approval and measurement.
 
 ## Retract a secret
 

@@ -8,17 +8,25 @@ import os
 import re
 import sqlite3
 import sys
+import urllib.parse
 from pathlib import Path
 from .common import (
     FTS_COLUMNS,
     PAGE_FOLDERS,
     VALID_STATUS,
     WIKILINK_RE,
+    PASSAGE_COLUMNS,
+    EMPTY_FRAGMENT,
     _capture_fields,
+    capture_anchors,
+    previous_capture_link,
+    superseded_by_link,
     fts_layout,
+    passage_layout,
     db_path,
     is_personal,
     markdown_outside_code,
+    md_link_targets,
     md_links,
     note_files,
     parse_instant,
@@ -39,6 +47,49 @@ def is_capture(vault: Path, path: Path) -> bool:
     # Captures live under sources/; older ones carry `type: source` wherever they are.
     return (path.relative_to(vault).parts[0] == "sources"
             or _capture_fields(path).get("type") == "source")
+
+def citation_target(vault: Path, src: Path, path: str, fragment: str) -> tuple[Path, str] | None:
+    """(capture, anchor) when a link with a fragment points to a capture: an evidence anchor
+    (spec 0006 B1). Any other link, including a capture link without fragment, gives None."""
+    if not fragment:
+        return None
+    if fragment == EMPTY_FRAGMENT:
+        fragment = ""  # `capture.md#`: an evidence anchor with nothing to resolve; refused below.
+    resolved = resolve_link(vault, src, path).resolve()
+    if not resolved.is_relative_to(vault) or not resolved.is_file() or not is_capture(vault, resolved):
+        return None
+    return resolved, urllib.parse.unquote(fragment)
+
+def resolve_citation(vault: Path, src: Path, path: str, fragment: str) -> tuple[Path, str] | None:
+    """Like citation_target, but the anchor must occur exactly once in the capture's text."""
+    target = citation_target(vault, src, path, fragment)
+    if target is not None:
+        capture, anchor = target
+        count = capture_anchors(capture.read_text(encoding="utf-8", errors="replace")).get(anchor, 0) if anchor else 0
+        if count != 1:
+            where = capture.relative_to(vault).as_posix()
+            what = "is empty" if not anchor else "is missing" if not count else f"occurs {count} times"
+            raise ValueError(f"anchor #{anchor} {what} in {where}; cite a unique heading of its captured text")
+    return target
+
+def citation_problems(vault: Path, src: Path, text: str) -> list[str]:
+    """One message per evidence anchor in text that is missing or ambiguous."""
+    problems = []
+    for label, path, fragment in md_link_targets(text):
+        try:
+            resolve_citation(vault, src, path, fragment)
+        except ValueError as exc:
+            problems.append(f"[{label}]({path}#{fragment.replace(EMPTY_FRAGMENT, '')}): {exc}")
+    return problems
+
+def citation_set(vault: Path, src: Path, text: str) -> set[str]:
+    """Evidence anchors in text as `capture-path#anchor`, bundle-relative, valid or not."""
+    found = set()
+    for _, path, fragment in md_link_targets(text):
+        target = citation_target(vault, src, path, fragment)
+        if target is not None:
+            found.add(f"{target[0].relative_to(vault).as_posix()}#{target[1]}")
+    return found
 
 def inbound_targets(vault: Path) -> tuple[set[str], set[str]]:
     """Realpaths reached by any file's links, and those reached from a note or page.
@@ -66,24 +117,28 @@ def uncited_captures(vault: Path) -> list[Path]:
     return [p for p in note_files(vault) if not is_personal(vault, p) and is_capture(vault, p)
             and os.path.realpath(p) not in cited]
 
-PREVIOUS_RE = re.compile(r"^## Previous capture\n\n- \[(?:\\.|[^\]\\])*\]\(([^)]+)\)", re.M)
-SUPERSEDED_RE = re.compile(r"^Superseded by \[(?:\\.|[^\]\\])*\]\(([^)]+)\)", re.M)
-
 def successor_map(vault: Path) -> dict[str, str]:
-    """realpath -> realpath of what replaces it: a later snapshot or a superseding note."""
+    """realpath -> realpath of what replaces it: a later snapshot or a superseding note.
+
+    Only the generated trailing sections count (`## Previous capture`, `Superseded by`),
+    never quoted examples; personal/ is owner territory and never read here.
+    """
     successors: dict[str, str] = {}
-    for p, text in iter_concepts(vault):
+    for p in note_files(vault):
+        if is_personal(vault, p):
+            continue
+        text = p.read_text(encoding="utf-8", errors="replace")
         if is_capture(vault, p):
-            match = PREVIOUS_RE.search(text)
+            link = previous_capture_link(text)
             forward = False  # a snapshot links back to the predecessor it replaces
         elif parse_note(p, vault).get("status") == "deprecated":
-            match = SUPERSEDED_RE.search(text)
+            link = superseded_by_link(text)
             forward = True  # a deprecated note links forward to its successor
         else:
             continue
-        if match:
-            resolved = resolve_link(vault, p, match.group(1)).resolve()
-            if resolved.is_relative_to(vault):
+        if link:
+            resolved = resolve_link(vault, p, link).resolve()
+            if resolved.is_relative_to(vault) and not is_personal(vault, resolved):
                 old, new = (p, resolved) if forward else (resolved, p)
                 successors.setdefault(os.path.realpath(old), os.path.realpath(new))
     return successors
@@ -127,8 +182,8 @@ def fts_drift(vault: Path) -> bool:
     try:
         con = sqlite3.connect(db)
         try:
-            if fts_layout(con) != FTS_COLUMNS:
-                return True  # An older layout, e.g. with a relevance column, needs a rebuild.
+            if fts_layout(con) != FTS_COLUMNS or passage_layout(con) != PASSAGE_COLUMNS:
+                return True  # An older layout, e.g. without passages, needs a rebuild.
             indexed = {row[0]: tuple(row[1:]) for row in con.execute(
                 "SELECT " + ", ".join(columns) + " FROM notes"
             )}
@@ -145,6 +200,9 @@ def fts_drift(vault: Path) -> bool:
 def cmd_lint(vault: Path, fix: bool) -> int:
     vault = vault.resolve()
     broken: list[tuple[Path, str, str]] = []
+    from .graph import relation_problems  # graph imports this module; import late.
+    bad_citations: list[tuple[Path, str]] = []
+    bad_relations: list[tuple[Path, str]] = []
     untyped, unsupported_wikilinks, stale, drafts, deprecated = [], [], [], 0, 0
     bad_status: list[tuple[Path, str]] = []
     bad_dates: list[tuple[Path, str]] = []
@@ -171,6 +229,8 @@ def cmd_lint(vault: Path, fix: bool) -> int:
             stale.append(p.relative_to(vault))
         if quoted:
             continue
+        bad_citations.extend((p, problem) for problem in citation_problems(vault, p, text))
+        bad_relations.extend((p, problem) for problem in relation_problems(vault, p, text))
         for label, target in md_links(text):
             resolved = resolve_link(vault, p, target).resolve()
             if not resolved.is_relative_to(vault) or not resolved.exists():
@@ -189,7 +249,9 @@ def cmd_lint(vault: Path, fix: bool) -> int:
     stale_fts = fts_drift(vault)
     uncited = uncited_captures(vault)
     superseded = superseded_evidence(vault)
-    print(f"[sb] lint: {len(broken)} broken links, {len(unsupported_wikilinks)} unsupported wikilinks, "
+    print(f"[sb] lint: {len(broken)} broken links, {len(bad_citations)} invalid evidence anchor(s), "
+          f"{len(bad_relations)} invalid relation(s), "
+          f"{len(unsupported_wikilinks)} unsupported wikilinks, "
           f"{len(drifted_indexes)} index drift, FTS {'drift' if stale_fts else 'current'}, "
           f"{len(untyped)} without type, {len(bad_status) + len(bad_dates)} invalid metadata, "
           f"{drafts} draft, {deprecated} deprecated, {len(stale)} stale, "
@@ -200,6 +262,10 @@ def cmd_lint(vault: Path, fix: bool) -> int:
         print(f"    invalid stale_after: {p.relative_to(vault)} -> {value!r}; use an ISO date or date-time")
     for p, label, target in broken:
         print(f"    broken: {p.relative_to(vault)} -> [{label}]({target})")
+    for p, problem in bad_citations:
+        print(f"    invalid evidence anchor: {p.relative_to(vault)} -> {problem}")
+    for p, problem in bad_relations:
+        print(f"    invalid relation: {p.relative_to(vault)} -> {problem}")
     for p, target in unsupported_wikilinks:
         print(f"    unsupported wikilink: {p.relative_to(vault)} -> [[{target}]]; use [text](path.md)")
     for rel in untyped:
@@ -213,14 +279,15 @@ def cmd_lint(vault: Path, fix: bool) -> int:
     for path in drifted_indexes:
         print(f"    index drift: {path.relative_to(vault)}")
     if stale_fts:
-        print(f"    FTS drift: {db_path(vault).name} missing or does not match Markdown files")
+        print(f"    FTS drift: {db_path(vault).name} missing, in an older layout or not matching the "
+              "Markdown files; an authorized `index` run rebuilds it")
     if fix and (drifted_indexes or stale_fts):
         print("[sb] --fix: rebuilding generated indexes and FTS; source notes are unchanged")
         cmd_index(vault)
         print("[sb] --fix: rechecking after the rebuild")
         return cmd_lint(vault, False)  # Generated indexes may have held the broken links.
     # Drafts, deprecations and expiry are states to review, not structural defects.
-    defects = (broken or unsupported_wikilinks or untyped or bad_status or bad_dates
+    defects = (broken or bad_citations or bad_relations or unsupported_wikilinks or untyped or bad_status or bad_dates
                or drifted_indexes or stale_fts)
     return 1 if defects else 0
 

@@ -38,7 +38,7 @@ uv run <skill-dir>/scripts/sb.py --vault knowledge page reference "Data schema" 
   --reason "Confirmed field mapping"
 ```
 
-`--related` records graph edges; it does not replace citations beside material claims. New pages are `draft` ([promotion](capture-and-revisions.md#status-and-verification)). Give claims that can change (prices, APIs, versions, ownership) `--stale-after <ISO date>`; `lint` lists expired paths.
+`--related` records navigation; it does not replace citations beside material claims. Cite evidence anchors in the text and declare real dependencies in a `## Relations` section (`depends_on`, `derived_from`, `defined_by`, `contradicts`), so `graph impact` finds what to recheck ([formats](formats.md#relations)). New pages are `draft` ([promotion](capture-and-revisions.md#status-and-verification)). Give claims that can change (prices, APIs, versions, ownership) `--stale-after <ISO date>`; `lint` lists expired paths.
 
 ## Project origin
 

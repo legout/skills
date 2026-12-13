@@ -22,6 +22,7 @@ from .common import (
     RESERVED,
     _capture_fields,
     db_path,
+    has_trigram,
     file_sha256,
     md_links,
     note_files,
@@ -632,8 +633,13 @@ def portable_capture_checks(root: Path) -> dict[str, bool]:
                "--body-file", "-", body="Newest.", bundle=tie)
     newest = next(p for p in captures(tie) if p.parent != day)
     newest_link = re.findall(r"^## Previous capture\n\n- \[[^\]]*\]\(([^)]+)\)", newest.read_text(encoding="utf-8"), re.M)
+    # The graph reads the same generated tail: a page citing rules-2.md is reached from the newest.
+    assert run("page", "concept", "Nutzer", "--body-file", "-", "--source", "sources/2026-01-01/rules-2.md",
+               body="Rule from the second capture.", bundle=tie).returncode == 0  # `## Sources` = evidence
+    reached = run("graph", "impact", newest.relative_to(tie).as_posix(), bundle=tie)
     checks["a same-second tie chains to the capture nothing replaced"] = (
-        tied.returncode == 0 and [Path(link).name for link in newest_link] == ["renamed.md"])
+        tied.returncode == 0 and [Path(link).name for link in newest_link] == ["renamed.md"]
+        and "concepts/nutzer.md" in reached.stdout)
 
     # One URI with and without an ID: separate first captures in either order.
     mixed = root / "portable" / "mixed"
@@ -746,7 +752,191 @@ def coverage_checks() -> dict[str, bool]:
                 new.returncode == 0 and ref.returncode == 0
                 and f"superseded evidence: references/lookup.md cites {old_rel}; current is {new_rel}"
                 in superseded_note.stdout),
+            **citation_checks(Path(td)),
+            **graph_checks(Path(td)),
         }
+
+
+def graph_checks(root: Path) -> dict[str, bool]:
+    """Spec 0006 B3: impact follows evidence, dependencies and older versions, never navigation."""
+    vault = root / "graph"
+
+    def run(*args: str, body: str = "") -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(vault), *args],
+                              input=body, text=True, capture_output=True)
+
+    def targets(result: subprocess.CompletedProcess) -> dict[str, str]:
+        lines = result.stdout.splitlines()[1:]
+        return {lines[i]: lines[i + 1].strip() for i in range(0, len(lines) - 1, 2)}
+
+    assert run("init").returncode == 0
+    for text in ("## Regel\n\nYF = Bad Neustadt.\n", "## Regel\n\nYF = Bad Neustadt ab 1998.\n"):
+        assert run("capture", "Vorschrift", "--source", "https://example.org/v", "--body-file", "-",
+                   body=text).returncode == 0
+    v1 = next((vault / "sources").glob("*/vorschrift.md")).relative_to(vault).as_posix()
+    v2 = next((vault / "sources").glob("*/vorschrift-2.md")).relative_to(vault).as_posix()
+
+    def page(kind: str, title: str, body: str, related: str) -> None:
+        made = run("page", kind, title, "--body-file", "-", "--related", related, body=body)
+        assert made.returncode == 0, made.stderr
+
+    page("reference", "Werke", f"YF ([Vorschrift](../{v1}#regel)).", v1)
+    page("playbook", "Abfrage", "Nutze die Werke.\n\n## Relations\n\n- depends_on: [Werke](../references/werke.md)",
+         "references/werke.md")
+    page("concept", "Verwandt", "Siehe auch.\n\n## Relations\n\n- related_to: [Werke](../references/werke.md)\n"
+         "- applies_to: [Vorschrift](../" + v1 + "#regel)", "references/werke.md")
+    page("concept", "Nur Related", "Lesenswert.", "references/werke.md")
+    page("concept", "Neu", f"YF ab 1998 ([Vorschrift](../{v2}#regel)).", v2)
+    page("concept", "Gegenregel", f"YF gilt nicht ([Vorschrift](../{v2}#regel)).\n\n## Relations\n\n"
+         "- contradicts: [Werke](../references/werke.md)", v2)
+    page("concept", "Ableitung", f"Abgeleitet.\n\n## Relations\n\n- derived_from: [Vorschrift](../{v1}#regel)\n"
+         "- contradicts: [Neu](neu.md)", v1)
+    # A cycle: Abfrage and Kreis depend on each other.
+    page("concept", "Kreis", "Kreis.\n\n## Relations\n\n- depends_on: [Abfrage](../playbooks/abfrage.md)",
+         "playbooks/abfrage.md")
+    abfrage = vault / "playbooks/abfrage.md"
+    revised = run("page", "playbook", "Abfrage", "--body-file", "-", "--related", "references/werke.md",
+                  "--expect-sha256", file_sha256(abfrage), "--reason", "Kreis",
+                  body="Nutze die Werke.\n\n## Relations\n\n- depends_on: [Werke](../references/werke.md)\n"
+                       "- depends_on: [Kreis](../concepts/kreis.md)")
+    # Expected sets and paths are worked by hand from spec 0006 B3, not taken from output.
+    from_v1 = run("graph", "impact", v1)
+    from_v2 = run("graph", "impact", v2)
+    expected_v1 = {
+        "references/werke.md": f"{v1} <-cites- references/werke.md",
+        "playbooks/abfrage.md": f"{v1} <-cites- references/werke.md <-depends_on- playbooks/abfrage.md",
+        "concepts/kreis.md": f"{v1} <-cites- references/werke.md <-depends_on- playbooks/abfrage.md "
+                             "<-depends_on- concepts/kreis.md",
+        "concepts/ableitung.md": f"{v1} <-derived_from- concepts/ableitung.md",
+    }
+    bad = run("page", "concept", "Kaputt", "--body-file", "-", "--related", v1,
+              body="X.\n\n## Relations\n\n- blessed_by: [Werke](../references/werke.md)")
+    private = run("page", "concept", "Privat", "--body-file", "-", "--related", v1,
+                  body="X.\n\n## Relations\n\n- depends_on: [Notiz](../personal/notiz.md)")
+    schema = run("page", "concept", "Schema-Ziel", "--body-file", "-", "--related", v1,
+                 body="X.\n\n## Relations\n\n- depends_on: [Schema](../schema.md)")
+    page_anchor = run("page", "concept", "Seitenanker", "--body-file", "-", "--related", v1,
+                      body="X.\n\n## Relations\n\n- depends_on: [Werke](../references/werke.md#gibt-es-nicht)")
+    page("concept", "Mit Prüfung", "Text.\n\n## Prüfung\n\nDetails.", v1)
+    encoded = run("page", "concept", "Kodiert", "--body-file", "-", "--related", v1,
+                  body="X.\n\n## Relations\n\n- depends_on: [Prüfung](mit-prufung.md#pr%C3%BCfung)")
+    conflicts = run("graph", "contradictions")
+    checks = {
+        "impact follows evidence and dependencies, not navigation, and ends on a cycle": (
+            revised.returncode == 0 and from_v1.returncode == 0 and targets(from_v1) == expected_v1),
+        "impact of a newer version reaches users of the older one, never the reverse": (
+            targets(from_v2).get("references/werke.md") == f"{v2} -supersedes-> {v1} <-cites- references/werke.md"
+            and "concepts/neu.md" in targets(from_v2) and "concepts/neu.md" not in targets(from_v1)
+            and v1 not in targets(from_v2)),
+        "relations refuse unknown types and targets the graph would drop": (
+            bad.returncode != 0 and "invalid relation" in bad.stderr and private.returncode != 0
+            and schema.returncode != 0 and page_anchor.returncode != 0 and "is missing" in page_anchor.stderr
+            and encoded.returncode == 0
+            and not any((vault / "concepts" / name).exists()
+                        for name in ("kaputt.md", "privat.md", "schema-ziel.md", "seitenanker.md"))),
+        "a declared contradiction shows both sides with their evidence": (
+            "concepts/gegenregel.md contradicts references/werke.md" in conflicts.stdout
+            and f"concepts/gegenregel.md rests on: {v2}#regel" in conflicts.stdout
+            and f"references/werke.md rests on: {v1}#regel" in conflicts.stdout
+            and f"concepts/ableitung.md rests on: {v1}#regel" in conflicts.stdout),
+    }
+    # A hand-written bad relation is a lint defect; graph answers do not need index.db.
+    (vault / "concepts/verwandt.md").write_text((vault / "concepts/verwandt.md").read_text(encoding="utf-8")
+                                                .replace("related_to:", "loves:"), encoding="utf-8")
+    lint = run("lint")
+    db_path(vault).unlink()
+    without_index = run("graph", "impact", v1)
+    checks["lint reports a bad relation; graph answers need no index.db"] = (
+        lint.returncode == 1 and "1 invalid relation(s)" in lint.stdout
+        and targets(without_index) == expected_v1)
+    (vault / "concepts/verwandt.md").write_text((vault / "concepts/verwandt.md").read_text(encoding="utf-8")
+                                                .replace("loves:", "related_to:"), encoding="utf-8")
+
+    # A superseded note's generated footer is history, whichever section it follows.
+    # Successor titles may hold brackets; the CLI writes them verbatim into the footer.
+    for title, tail in (("Alt Quellen", "## Sources"), ("Alt Relationen", "## Relations")):
+        body = ("Alte Aussage.\n\n## Relations\n\n- depends_on: [Werke](../../references/werke.md)"
+                if tail == "## Relations" else "Alte Aussage.")
+        flags = ("--source", f"{v1}") if tail == "## Sources" else ()
+        made = run("add", title, "--body-file", "-", *flags, body=body)
+        assert made.returncode == 0, made.stderr
+        old = next(vault.glob(f"notes/*/{slugify(title)}.md")).relative_to(vault).as_posix()
+        assert run("add", title + " [v2]", "-b", "Neue Aussage.", "--supersedes", old).returncode == 0
+    footer_lint = run("lint")
+    new_note = next(vault.glob("notes/*/alt-quellen-v2.md")).relative_to(vault).as_posix()
+    old_note = next(vault.glob("notes/*/alt-quellen.md")).relative_to(vault).as_posix()
+    old_relations = next(vault.glob("notes/*/alt-relationen.md")).relative_to(vault).as_posix()
+    new_relations = next(vault.glob("notes/*/alt-relationen-v2.md")).relative_to(vault).as_posix()
+    checks["a generated Superseded-by footer is neither evidence nor a malformed relation"] = (
+        "0 invalid relation(s)" in footer_lint.stdout
+        and old_note not in targets(run("graph", "impact", new_note))
+        and new_note in run("graph", "neighbors", old_note).stdout.split("superseded by:", 1)[-1]
+        and new_relations in run("graph", "neighbors", old_relations).stdout.split("superseded by:", 1)[-1])
+    return checks
+
+
+def citation_checks(root: Path) -> dict[str, bool]:
+    """Spec 0006 B1: evidence anchors bind a claim to one heading of one capture version."""
+    vault = root / "anchors"
+
+    def run(*args: str, body: str = "") -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(vault), *args],
+                              input=body, text=True, capture_output=True)
+
+    assert run("init").returncode == 0
+    v1_text = ("## Tabelle 2: Werkskennungen\n\nYF = Bad Neustadt.\n\n## Prüfung:  Maß_A-1!\n\nRegel v1.\n\n"
+               "~~~md\n## Nur im Code\n~~~\n\n## Hinweis\n\nErster.\n\n## Hinweis\n\nZweiter.\n")
+    assert run("capture", "Rules", "--source", "https://example.org/rules", "--body-file", "-",
+               body=v1_text).returncode == 0
+    v1 = next((vault / "sources").glob("*/rules.md")).relative_to(vault).as_posix()
+    link = f"../{v1}"
+    # Expected anchors follow the written rule, worked by hand: "Prüfung:  Maß_A-1!" -> "prüfung--maß_a-1".
+    good = run("page", "reference", "Werke", "--body-file", "-", "--related", v1,
+               body=f"YF steht für Bad Neustadt ([Rules, Tabelle 2]({link}#tabelle-2-werkskennungen)).\n\n"
+                    f"Die Regel ([Rules]({link}#prüfung--maß_a-1)) gilt.")
+    refused = {name: run("page", "reference", name, "--body-file", "-", "--related", v1,
+                         body=f"Claim ([Rules]({link}#{anchor})).")
+               for name, anchor in (("Missing", "tabelle-3"), ("Duplicate", "hinweis"),
+                                    ("Code", "nur-im-code"), ("Generated", "original"), ("Empty", ""))}
+    note_refused = run("add", "Bad note", "-b", f"See [Rules](../../{v1}#tabelle-3).")
+    page = vault / "references/werke.md"
+    checks = {
+        "evidence anchors resolve to one heading of the captured text": (
+            good.returncode == 0 and all(r.returncode != 0 and "evidence anchor" in r.stderr for r in refused.values())
+            and "is missing" in refused["Missing"].stderr and "occurs 2 times" in refused["Duplicate"].stderr
+            and note_refused.returncode != 0 and not any((vault / "notes").rglob("bad-note.md"))
+            and not any((vault / "references" / f"{n.lower()}.md").exists() for n in refused)),
+    }
+
+    # v2 of the source: the v1 anchor still binds to v1; lint shows the newer version.
+    assert run("capture", "Rules", "--source", "https://example.org/rules", "--body-file", "-",
+               body=v1_text.replace("Regel v1.", "Regel v2.")).returncode == 0
+    v2 = next((vault / "sources").glob("*/rules-2.md")).relative_to(vault).as_posix()
+    after_v2 = run("lint")
+    checks["a v1 anchor stays valid after v2 and lint shows the newer version"] = (
+        "0 invalid evidence anchor(s)" in after_v2.stdout and "Regel v1." in (vault / v1).read_text(encoding="utf-8")
+        and f"superseded evidence: references/werke.md cites {v1}; current is {v2}" in after_v2.stdout)
+
+    # Dropping one anchor while the page still links the capture is a removal of evidence.
+    before = page.read_bytes()
+    dropped = run("page", "reference", "Werke", "--body-file", "-", "--related", v1,
+                  "--expect-sha256", file_sha256(page), "--reason", "Shorter",
+                  body=f"YF steht für Bad Neustadt ([Rules, Tabelle 2]({link}#tabelle-2-werkskennungen)).")
+    allowed = run("page", "reference", "Werke", "--body-file", "-", "--related", v1, "--drop-evidence",
+                  "--expect-sha256", file_sha256(page), "--reason", "Shorter",
+                  body=f"YF steht für Bad Neustadt ([Rules, Tabelle 2]({link}#tabelle-2-werkskennungen)).")
+    checks["removing an evidence anchor needs --drop-evidence"] = (
+        dropped.returncode != 0 and f"{v1}#prüfung--maß_a-1" in dropped.stderr and allowed.returncode == 0
+        and before != page.read_bytes())
+
+    # A hand edit that breaks an anchor is a structural lint defect; a link without fragment stays valid.
+    page.write_text(page.read_text(encoding="utf-8").replace("#tabelle-2-werkskennungen", "#tabelle-9")
+                    + f"\nPlain [Rules]({link}).\n", encoding="utf-8")
+    broken = run("lint")
+    checks["lint reports a broken evidence anchor, not a plain capture link"] = (
+        broken.returncode == 1 and "1 invalid evidence anchor(s)" in broken.stdout
+        and "invalid evidence anchor: references/werke.md" in broken.stdout and "#tabelle-9" in broken.stdout)
+    return checks
 
 
 def retract_check() -> bool:
@@ -911,7 +1101,125 @@ def recall_checks() -> dict[str, bool]:
         code_label = run("add", "Code label", "-b", "See [`x.md`](missing-x.md).")
         checks["writers reject wikilinks and broken code-label links"] = (
             wikilink_add.returncode != 0 and wikilink_page.returncode != 0 and code_label.returncode != 0)
+        checks.update(passage_checks(root))
         return checks
+
+
+def passage_checks(root: Path) -> dict[str, bool]:
+    """Spec 0006 B2: search --passages returns the heading section, with a narrow partial-word fallback."""
+    vault = root / "passages"
+
+    def run(*args: str, body: str = "") -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(vault), *args],
+                              input=body, text=True, capture_output=True)
+
+    def hits(result: subprocess.CompletedProcess) -> list[str]:
+        return [line.split("/passages/", 1)[1] for line in result.stdout.splitlines() if "/passages/" in line]
+
+    assert run("init").returncode == 0
+    manual = ("## Bremse\n\nDie Bremse wirkt auf die Welle.\n\n## Bremsenhaltemoment\n\n"
+              "Das Bremsenhaltemoment beträgt 12 Nm.\n\n## Prüfmerkmal\n\nE0257 ist das Prüfmerkmal.\n\n"
+              "## Hinweis\n\nEins.\n\n## Hinweis\n\nZwei.\n\n## Norm\n\nSiehe 102-IN-38.\n\n"
+              "## Unterpunkt\n\nE0257.1 ist ein anderes Merkmal.\n")
+    trigram = has_trigram(sqlite3.connect(":memory:"))
+    assert run("capture", "Handbuch", "--source", "https://example.org/handbuch", "--body-file", "-",
+               "--scope", "full", body=manual).returncode == 0
+    capture = next((vault / "sources").glob("*/handbuch.md")).relative_to(vault).as_posix()
+    assert run("page", "concept", "Stückliste", "--body-file", "-", "--related", capture,
+               "--alias", "bill of materials", "--alias", "BOM-7",
+               body="Die Stückliste nennt alle Teile.").returncode == 0
+    partial = run("search", "Haltemoment", "--passages")
+    mixed = run("search", "Bremse Haltemoment", "--passages")
+    similar = run("search", "E0258", "--passages")
+    exact = run("search", "E0257", "--passages")
+    alias = run("search", "bill of materials", "--passages")
+    duplicate = run("search", "Zwei", "--passages")
+    other_separator = run("search", "102_IN_38", "--passages")
+    same_separator = run("search", "102-IN-38", "--passages")
+    two_codes = run("search", "E0257 102-IN-38", "--passages")
+    word_and_code = run("search", "Bremse E0257", "--passages")
+    alias_code = run("search", "BOM-7", "--passages")
+    # Reviewer's case, in its own bundle: Norm A repeats the other spelling of the code, Norm B
+    # holds the searched spelling once. The literal match must rank first and be highlighted.
+    norm_vault = root / "norm-ranking"
+    norm_run = [sys.executable, str(CLI_PATH), "--vault", str(norm_vault)]
+    assert subprocess.run([*norm_run, "init"], capture_output=True).returncode == 0
+    assert subprocess.run([*norm_run, "capture", "Normen", "--source", "https://example.org/normen",
+                           "--body-file", "-"], input="## Norm A\n\n102-IN-38 102-IN-38\n\n"
+                          "## Norm B\n\n102_IN_38 999-IN-99\n", text=True, capture_output=True).returncode == 0
+    mixed_code = subprocess.run([*norm_run, "search", "Norm 102_IN_38", "--passages", "-n", "1"],
+                                text=True, capture_output=True)
+    mixed_first = [line for line in mixed_code.stdout.splitlines() if "/norm-ranking/" in line]
+    # Without the trigram tokenizer (SQLite < 3.34) a partial word is simply not found.
+    checks = {
+        "search --passages finds a compound word by its part, marked as partial": (
+            partial.returncode == 0 and hits(partial) == [f"{capture}#bremsenhaltemoment"]
+            and "partial word" in partial.stdout) if trigram else (
+            not hits(partial) and "fallback unavailable" in partial.stdout),
+        "regular passage matches come before partial-word matches, without duplicates": (
+            hits(mixed) == [f"{capture}#bremse", f"{capture}#bremsenhaltemoment"][:2 if trigram else 1]),
+        "codes stay exact in passage search, separators included": (
+            similar.returncode != 0 and not hits(similar) and hits(exact) == [f"{capture}#prüfmerkmal"]
+            and not hits(other_separator) and hits(same_separator) == [f"{capture}#norm"]),
+        "each term matches independently; codes match in aliases too": (
+            len(mixed_first) == 1 and mixed_first[0].endswith("#norm-b") and ">>102_IN_38<<" in mixed_code.stdout
+            and sorted(hits(two_codes)) == sorted([f"{capture}#prüfmerkmal", f"{capture}#norm"])
+            and sorted(hits(word_and_code)) == sorted([f"{capture}#bremse", f"{capture}#prüfmerkmal"])
+            and hits(alias_code) == ["concepts/stuckliste.md#stückliste"]),
+        "an alias leads to the explaining page, a duplicate heading is not citable": (
+            hits(alias) == ["concepts/stuckliste.md"] or any(
+                h.startswith("concepts/stuckliste.md") for h in hits(alias))) and (
+            "no unique anchor; not citable" in duplicate.stdout),
+    }
+
+    # Without trigram the index has no fallback table: exact matches still work, with one notice.
+    con = sqlite3.connect(db_path(vault))
+    con.execute("DROP TABLE IF EXISTS passages_trigram")
+    con.commit()
+    con.close()
+    degraded = run("search", "Bremse Haltemoment", "--passages")
+    checks["without trigram, passage search stays exact and says so once"] = (
+        hits(degraded) == [f"{capture}#bremse"] and degraded.stdout.count("fallback unavailable") == 1)
+
+    # A file removed after indexing (checkout, rename) is reported, not shown and not a crash;
+    # the limit applies to what remains. The removed file ranks first: "Bremse" three times.
+    assert run("capture", "Entfernt", "--source", "https://example.org/weg", "--body-file", "-",
+               body="## Bremse Bremse\n\nBremse Bremse Bremse.\n").returncode == 0
+    removed = next((vault / "sources").glob("*/entfernt.md"))
+    ranked_first = hits(run("search", "Bremse", "--passages", "-n", "1"))
+    removed.unlink()
+    after_removal = run("search", "Bremse", "--passages", "-n", "1")
+    checks["a passage of a removed file is reported as stale, not shown"] = (
+        bool(ranked_first) and "entfernt.md" in ranked_first[0]
+        and after_removal.returncode == 0 and "no longer exist" in after_removal.stdout
+        and "authorized `index` run" in after_removal.stdout
+        and len(hits(after_removal)) == 1 and "entfernt.md" not in hits(after_removal)[0])
+
+    # An index from before passages existed asks for an authorized rebuild.
+    con = sqlite3.connect(db_path(vault))
+    con.execute("DROP TABLE passages")
+    con.commit()
+    con.close()
+    old = run("search", "Bremse", "--passages")
+    page_search = run("search", "Bremse")
+    lint = run("lint")
+    checks["an index without passages asks for an authorized index run"] = (
+        old.returncode != 0 and "older layout" in old.stderr and page_search.returncode != 0
+        and "FTS drift" in lint.stdout and "authorized `index` run" in lint.stdout
+        and run("index").returncode == 0
+        and hits(run("search", "Bremse", "--passages"))[:1] == [f"{capture}#bremse"])
+
+    # A captured document with its own `## Original` and a long dash line indexes quickly.
+    hostile = "## Original\n\n" + "- " * 4000 + "x\n\nweiterer Text\n"
+    try:  # capture already indexes, so the timeout guards the import itself.
+        quick = all(subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(vault), *args],
+                                   input=body, text=True, capture_output=True, timeout=30).returncode == 0
+                    for args, body in ((("capture", "Feindlich", "--source", "https://example.org/f",
+                                         "--body-file", "-"), hostile), (("index",), "")))
+    except subprocess.TimeoutExpired:
+        quick = False
+    checks["capture-tail parsing stays fast on hostile captured text"] = quick
+    return checks
 
 
 def cmd_selftest() -> int:

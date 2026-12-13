@@ -7,6 +7,7 @@ matching Git tag exists.
 ## Unreleased
 
 - `second-brain` (spec 0006, stage 1): `init --language/--search-languages` writes language rules into a new `schema.md`; `page --alias` sets search aliases (kept when omitted, `''` clears). Portable captures with `capture --source-id` and a `repo:`, `s3://`, `msgraph:` or query-free `https://` address, optional `--source-version` and `--project-root`, chain by source ID and never store a local path; signed links, credentials and paths leaving the project are refused before writing. Captures without an ID behave as before and are not migrated. New `references/formats.md`; Git sharing and merge guidance.
+- `second-brain` (spec 0006, stage 2): evidence anchors — a capture link with `#heading-anchor` (Second Brain anchor rule, matches GitHub/GitLab for ordinary headings) must name exactly one heading of the captured text; `add`/`page` refuse and `lint` reports missing or duplicate anchors, and removing an anchor from a page needs `--drop-evidence`. `search --passages` returns heading sections as `path#anchor` with origin and review state, plus a marked partial-word fallback (FTS5 `trigram`) for plain words without an exact match; codes stay exact. Typed `## Relations` sections (`defined_by`, `derived_from`, `depends_on`, `applies_to`, `contradicts`, `related_to`) and read-only `graph neighbors|path|impact|contradictions`, built from Markdown without the index. Existing vaults need one authorized `index` run for the passage table.
 
 ## 0.6.0 - 2026-12-09
 

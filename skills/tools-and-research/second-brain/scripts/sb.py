@@ -25,6 +25,7 @@ from sb_lib.index import (
     cmd_index,
     cmd_search,
 )
+from sb_lib.graph import cmd_graph
 from sb_lib.maintenance import (
     cmd_dedup,
     cmd_lint,
@@ -69,6 +70,9 @@ def main() -> int:
     sp.add_argument("-n", "--limit", type=int, default=5)
     sp.add_argument("--all", action="store_true", help="include deprecated entries")
     sp.add_argument("--fts", action="store_true", help="treat the query as raw FTS5 MATCH syntax")
+    sp.add_argument("--passages", action="store_true",
+                    help="show matching heading sections with path#anchor instead of whole files; plain words "
+                         "without an exact match are also looked up as parts of longer words")
     sp.add_argument("--personal", action="store_true",
                     help="include personal/ notes; only when the owner asked for them")
     ap_eval = sub.add_parser("eval", help="read-only hit@k and MRR@10 for the current search ranking")
@@ -131,6 +135,11 @@ def main() -> int:
     ap_lint = sub.add_parser("lint", help="broken links and OKF/health report; exits 1 on structural defects")
     ap_lint.add_argument("--fix", action="store_true", help="rebuild generated indexes and FTS only")
     sub.add_parser("orphans", help="files without inbound links; uncited captures listed first")
+    ap_graph = sub.add_parser("graph", help="read-only relations: neighbors, path, impact, contradictions")
+    ap_graph.add_argument("action", choices=("neighbors", "path", "impact", "contradictions"),
+                          help="impact: what to recheck when a file changes (evidence, definitions, "
+                               "derivations, dependencies, older versions; not navigation)")
+    ap_graph.add_argument("paths", nargs="*", help="bundle-relative or printed paths (path takes two)")
     ap_dd = sub.add_parser("dedup", help="find near-duplicate pairs")
     ap_dd.add_argument("-t", "--threshold", type=float, default=0.75)
     sub.add_parser("selftest", help="round-trip checks in a temporary bundle")
@@ -158,7 +167,8 @@ def main() -> int:
     handler = {
         "init": lambda: cmd_init(vault, args.language, args.search_languages),
         "index": lambda: cmd_index(vault),
-        "search": lambda: cmd_search(vault, args.query, args.limit, args.all, args.fts, args.personal),
+        "search": lambda: cmd_search(vault, args.query, args.limit, args.all, args.fts, args.personal,
+                                     args.passages),
         "eval": lambda: cmd_eval(vault, Path(args.cases).expanduser()),
         "add": lambda: cmd_add(vault, args),
         "page": lambda: cmd_page(vault, args),
@@ -167,6 +177,7 @@ def main() -> int:
         "verify": lambda: cmd_verify(vault, args.path, args.by),
         "lint": lambda: cmd_lint(vault, args.fix),
         "orphans": lambda: cmd_orphans(vault),
+        "graph": lambda: cmd_graph(vault, args.action, args.paths),
         "dedup": lambda: cmd_dedup(vault, args.threshold),
         "retract": lambda: cmd_retract(vault, args.retract_value, args.apply),
     }[args.cmd]

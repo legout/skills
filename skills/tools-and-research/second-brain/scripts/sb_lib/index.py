@@ -16,6 +16,11 @@ from .common import (
     INDEX_END,
     FTS_COLUMNS,
     INDEX_START,
+    PASSAGE_COLUMNS,
+    TRIGRAM_DDL,
+    has_trigram,
+    passage_layout,
+    passage_rows,
     actor_kinds,
     fts_layout,
     PAGE_FOLDERS,
@@ -29,6 +34,23 @@ from .common import (
     parse_instant,
     parse_note,
 )
+
+PASSAGE_INSERT = ("INSERT INTO passages(rowid, path, anchor, kind, status, heading, body, aliases) "
+                  "VALUES(?, ?, ?, ?, ?, ?, ?, ?)")
+TRIGRAM_INSERT = "INSERT INTO passages_trigram(rowid, heading, body, aliases) VALUES(?, ?, ?, ?)"
+# Bound parameters only; the statements below are complete literals.
+PASSAGE_SEARCH = (
+    "SELECT p.rowid, p.path, p.anchor, p.kind, p.heading, snippet(passages, 5, '>>', '<<', '…', 16)"
+    " FROM passages p WHERE passages MATCH ? AND (? OR p.status != 'deprecated')"
+    " AND (? OR p.path NOT LIKE 'personal/%') ORDER BY rank")
+PASSAGE_EXISTS = (
+    "SELECT 1 FROM passages p WHERE passages MATCH ? AND (? OR p.status != 'deprecated')"
+    " AND (? OR p.path NOT LIKE 'personal/%') LIMIT 1")
+TRIGRAM_SEARCH = (
+    "SELECT p.rowid, p.path, p.anchor, p.kind, p.heading, snippet(passages_trigram, 1, '>>', '<<', '…', 16)"
+    " FROM passages_trigram JOIN passages p ON p.rowid = passages_trigram.rowid"
+    " WHERE passages_trigram MATCH ? AND (? OR p.status != 'deprecated')"
+    " AND (? OR p.path NOT LIKE 'personal/%') ORDER BY passages_trigram.rank")
 
 def index_catalog(vault: Path) -> dict[Path, list[dict]]:
     """Group knowledge notes by the directory whose generated index lists them.
@@ -123,12 +145,19 @@ def cmd_index(vault: Path) -> int:
     try:
         con = connect(vault, temp_db)
         try:
+            trigram = has_trigram(con)
             with con:
                 for row in rows:
                     con.execute(
                         f"INSERT INTO notes({', '.join(FTS_COLUMNS)}) VALUES({', '.join('?' * len(FTS_COLUMNS))})",
                         tuple(row[key] for key in FTS_COLUMNS),
                     )
+                if trigram:
+                    con.execute(TRIGRAM_DDL)
+                for rowid, passage in enumerate(passage_rows(vault, rows), 1):
+                    con.execute(PASSAGE_INSERT, (rowid, *passage))
+                    if trigram:  # Same rowid, so a fallback hit maps back to its passage.
+                        con.execute(TRIGRAM_INSERT, (rowid, *passage[-3:]))  # heading, body, aliases
         finally:
             con.close()
         os.replace(temp_db, db_path(vault))
@@ -164,8 +193,109 @@ def search_error(exc: sqlite3.OperationalError, vault: Path, raw: bool) -> str:
         return f"[sb] FTS5 query error ({exc}); drop --fts to search plain terms"
     return f"[sb] search error ({exc})"
 
+def index_layout_current(con: sqlite3.Connection) -> bool:
+    """Both FTS tables have the layout this CLI writes; anything else needs an `index` run."""
+    return fts_layout(con) == FTS_COLUMNS and passage_layout(con) == PASSAGE_COLUMNS
+
+def exact_terms(query: str) -> list[str]:
+    """Codes and identifiers in a plain query: words with a digit, `_` or inner punctuation.
+    FTS5 splits `102_IN_38` and `102-IN-38` alike, so these must also occur literally."""
+    return [term.strip(".,;:!?()[]\"'") for term in query.split()
+            if not term.isalpha() and re.search(r"\w", term) and re.search(r"[\d_]|\w[^\w\s]+\w", term)]
+
+def literal_match(text: str, term: str) -> bool:
+    """The identifier occurs in the text as a whole token, ignoring case: no word character,
+    `-`, `.` or `/` directly around it, so `E0257` matches neither `E0257.1` nor `X/E0257`.
+    A sentence-ending period after the identifier is still a boundary."""
+    return bool(re.search(rf"(?<![\w./-]){re.escape(term)}(?![\w/-]|\.\w)", text, re.I))
+
+def fallback_terms(query: str) -> list[str]:
+    """Plain words eligible for the partial-word fallback: letters only, at least four.
+    Codes and identifiers (any digit, underscore or punctuation) always stay exact."""
+    return list(dict.fromkeys(term for term in query.split() if term.isalpha() and len(term) >= 4))
+
+def passage_hits(con: sqlite3.Connection, query: str, show_all: bool, personal: bool,
+                 raw: bool) -> tuple[list[tuple], bool]:
+    """(rows, fallback_unavailable), unlimited. Rows: (rowid, path, anchor, kind, heading, snippet, partial).
+
+    Terms match independently, as in page search. Regular matches come first, ranked as FTS5
+    ranks them; an identifier counts for a passage only where it occurs literally in its
+    heading, text or aliases, and those passages precede ones matched only by a plain word. Every plain word without a regular match under the same filters
+    is then looked up as a partial word in the trigram table; those passages follow.
+    Duplicates are removed by rowid.
+    """
+    filters = (show_all, personal)
+    rows = [(*row, False) for row in con.execute(PASSAGE_SEARCH, (fts_query(query, raw), *filters))]
+    codes = [] if raw else exact_terms(query)
+    if codes:
+        words = [term for term in query.split() if term.strip(".,;:!?()[]\"'") not in codes]
+        texts = dict(con.execute("SELECT rowid, heading || char(10) || body || char(10) || aliases "
+                                 "FROM passages").fetchall())
+        by_word = {row[0]: (*row, False) for row in con.execute(
+            PASSAGE_SEARCH, (fts_query(" ".join(words), False), *filters))} if words else {}
+        # FTS5 reads `102-IN-38` and `102_IN_38` as one token, so its rank and snippet may favour the
+        # wrong spelling. Passages where an identifier occurs literally come first, in FTS order; then
+        # passages matched only by a plain word, ranked and highlighted by the plain words alone.
+        literal = [row for row in rows if any(literal_match(texts.get(row[0], ""), code) for code in codes)]
+        taken = {row[0] for row in literal}
+        rows = literal + [row for rowid, row in by_word.items() if rowid not in taken]
+    seen = {row[0] for row in rows}
+    missing = [] if raw else [term for term in fallback_terms(query) if not con.execute(
+        PASSAGE_EXISTS, (fts_query(term, False), *filters)).fetchone()]
+    has_table = bool(con.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'passages_trigram'").fetchone())
+    usable = has_table
+    if missing and has_table:
+        try:
+            for term in missing:
+                for row in con.execute(TRIGRAM_SEARCH, ('"' + term.replace('"', '""') + '"', *filters)):
+                    if row[0] not in seen:
+                        rows.append((*row, True))
+                        seen.add(row[0])
+        except sqlite3.OperationalError:
+            usable = False  # A trigram index read by an SQLite without that tokenizer: stay exact.
+    return rows, bool(missing) and not usable
+
+def cmd_search_passages(vault: Path, con: sqlite3.Connection, query: str, limit: int,
+                        show_all: bool, raw: bool, personal: bool) -> int:
+    """Print the matching heading sections with path#anchor, origin and review state (spec 0006 B2)."""
+    db = db_path(vault)
+    try:
+        rows, unavailable = passage_hits(con, query, show_all, personal, raw)
+    except sqlite3.OperationalError as exc:
+        con.close()
+        sys.exit(search_error(exc, vault, raw))
+    states = {path: (status, stale_after, verified) for path, status, stale_after, verified in con.execute(
+        "SELECT path, status, stale_after, verified FROM notes")}
+    con.close()
+    if unavailable:
+        print("[sb] partial-word fallback unavailable: this SQLite or index has no FTS5 trigram; "
+              "showing exact word matches only")
+    now = dt.datetime.now(dt.timezone.utc)
+    gone = sorted({path for _, path, *_ in rows if not (vault / path).is_file()})
+    rows = [row for row in rows if row[1] not in gone][:limit]  # Limit after dropping missing files.
+    if gone:  # A checkout or rename removed them; they are no longer evidence.
+        print(f"[sb] {len(gone)} indexed file(s) no longer exist and are not shown "
+              f"({', '.join(gone[:3])}{', …' if len(gone) > 3 else ''}); an authorized `index` run refreshes the index")
+    for _, path, anchor, kind, heading, snip, partial in rows:
+        status, stale_after, verified = states.get(path, ("", "", ""))
+        instant = parse_instant(stale_after) if stale_after else None
+        trust = "human-verified" if "human" in actor_kinds(verified) else "machine-verified" if verified else ""
+        marks = [kind, trust, status if status not in ("", "stable") else "",
+                 "STALE" if instant and now >= instant else "",
+                 "newer than index" if (vault / path).stat().st_mtime_ns > db.stat().st_mtime_ns else "",
+                 "partial word" if partial else ""]
+        where = f"{path}#{anchor}" if anchor else f"{path}  (no unique anchor; not citable)"
+        print(f"{vault / where}\n    {heading or '(text before the first heading)'}  "
+              f"[{' '.join(m for m in marks if m)}]\n    …{snip}…")
+    if not rows:
+        print(f"[sb] No passages match {query!r}.")
+        print(f"[sb] Exact-text fallback: {grep_hint(vault, query)}")
+        return 1
+    return 0
+
 def cmd_search(vault: Path, query: str, limit: int, show_all: bool,
-               raw: bool = False, personal: bool = False) -> int:
+               raw: bool = False, personal: bool = False, passages: bool = False) -> int:
     if limit < 1:
         sys.exit("[sb] --limit must be at least 1")
     db = db_path(vault)
@@ -173,10 +303,12 @@ def cmd_search(vault: Path, query: str, limit: int, show_all: bool,
         print(f"[sb] No search index yet; an authorized `index` run creates it. Meanwhile: {grep_hint(vault, query)}")
         return 1
     con = sqlite3.connect(db)
-    if fts_layout(con) != FTS_COLUMNS:
+    if not index_layout_current(con):
         con.close()
         sys.exit("[sb] index.db has an older layout; an authorized `index` run rebuilds it. "
                  f"Meanwhile: {grep_hint(vault, query)}")
+    if passages:
+        return cmd_search_passages(vault, con, query, limit, show_all, raw, personal)
     match = fts_query(query, raw)
     try:
         rows = ranked_rows(con, match, limit, show_all, personal)
@@ -245,7 +377,7 @@ def cmd_eval(vault: Path, cases_file: Path) -> int:
     try:
         con = sqlite3.connect(f"file:{urllib.parse.quote(str(db.resolve()))}?mode=ro", uri=True)
         try:
-            if fts_layout(con) != FTS_COLUMNS:
+            if not index_layout_current(con):
                 sys.exit("[sb] eval: index.db has an older layout; an authorized `index` run rebuilds it")
             for line_no, query, gold in cases:
                 try:
