@@ -46,6 +46,7 @@ Use the cheapest read that answers: the search result when it suffices, otherwis
 ## Look up the rest
 
 - Saving a session, remembering a finding, ingesting or compiling, routing, decisions, command examples → [workflows](references/workflows.md)
-- Source capture, archiving originals, page/claim revision, verification → [capture and revisions](references/capture-and-revisions.md)
+- Source capture, portable captures for shared bundles, archiving originals, page/claim revision, verification → [capture and revisions](references/capture-and-revisions.md)
+- Source IDs, portable addresses and other stable formats → [formats](references/formats.md)
 - Writing wiki prose, source summaries, translations or reading views → [writing guidance](references/writing-quality.md)
-- `init`, structural checks, retrieval evaluation → [maintenance and retrieval](references/maintenance-and-retrieval.md)
+- `init` and languages, sharing a bundle through Git, structural checks, retrieval evaluation → [maintenance and retrieval](references/maintenance-and-retrieval.md)

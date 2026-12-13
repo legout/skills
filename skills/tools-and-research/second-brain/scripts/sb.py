@@ -39,6 +39,8 @@ from sb_lib.write import (
     cmd_page,
     cmd_retract,
     cmd_verify,
+    init_languages,
+    portable_preflight,
     read_body,
     read_retract_value,
 )
@@ -56,7 +58,11 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     add_parser = sub.add_parser
     sub.add_parser = lambda *a, **kw: add_parser(*a, parents=[vault_flag], **kw)
-    sub.add_parser("init", help="create an OKF bundle and print the AGENTS.md hook")
+    ap_init = sub.add_parser("init", help="create an OKF bundle and print the AGENTS.md hook")
+    ap_init.add_argument("--language",
+                         help="wiki language for a new schema.md, e.g. de; never rewrites an existing one")
+    ap_init.add_argument("--search-languages",
+                         help="comma-separated languages readers search in, e.g. de,en (alias upkeep)")
     sub.add_parser("index", help="rebuild Markdown directory indexes and the FTS5 index")
     sp = sub.add_parser("search", help="full-text search; plain terms match any word, best first")
     sp.add_argument("query")
@@ -95,9 +101,20 @@ def main() -> int:
     ap_page.add_argument("--reason", default="", help="required change reason for revisions")
     ap_page.add_argument("--drop-evidence", action="store_true",
                          help="allow a revision to remove previous --related/--source evidence")
+    ap_page.add_argument("--alias", action="append",
+                         help="search alias (repeatable); replaces the list, omit to keep it, '' clears it")
     ap_capture = sub.add_parser("capture", help="repeat-safe source snapshot; never overwrite older captures")
     ap_capture.add_argument("title")
-    ap_capture.add_argument("--source", required=True, help="original URL or existing file:// path")
+    ap_capture.add_argument("--source", required=True,
+                            help="original URL or existing file:// path; with --source-id a portable address "
+                                 "(repo:<path>, s3://, msgraph:drives/<d>/items/<i>, https:// without query)")
+    ap_capture.add_argument("--source-id",
+                            help="chosen, location-independent source ID reused for every version "
+                                 "(portable capture; never derived from a file name or hash)")
+    ap_capture.add_argument("--source-version",
+                            help="external version, e.g. an S3 VersionId (needs --source-id)")
+    ap_capture.add_argument("--project-root",
+                            help="root for repo: addresses (default: the bundle's parent); never stored")
     ap_capture.add_argument("--body-file", required=True, help="captured source text, '-' reads stdin")
     ap_capture.add_argument("--original", help="original file for hashing/linking; left in place by default")
     ap_capture.add_argument("--archive-original", action="store_true",
@@ -139,7 +156,7 @@ def main() -> int:
         sys.exit(f"[sb] no second-brain bundle at {vault}; check --vault and the working directory, "
                  f"or create it once with: sb.py --vault {vault} init")
     handler = {
-        "init": lambda: cmd_init(vault),
+        "init": lambda: cmd_init(vault, args.language, args.search_languages),
         "index": lambda: cmd_index(vault),
         "search": lambda: cmd_search(vault, args.query, args.limit, args.all, args.fts, args.personal),
         "eval": lambda: cmd_eval(vault, Path(args.cases).expanduser()),
@@ -158,6 +175,15 @@ def main() -> int:
         args.body_text = read_body(args.body_file)
     if args.cmd == "retract":
         args.retract_value = read_retract_value()  # Same reason: read stdin before the lock.
+    try:
+        if args.cmd == "capture":
+            portable_preflight(vault, args)  # A refused source must not create even the lock file.
+        if args.cmd == "init":
+            init_languages(args.language, args.search_languages)
+    except ValueError as exc:
+        sys.exit(f"[sb] {args.cmd}: {exc}")
+    if args.cmd == "init" and (args.language is not None or args.search_languages is not None) and is_bundle(vault):
+        return handler()  # Refuses without writing, so it takes no lock (no .sb.lock either).
     if args.cmd in WRITERS or args.cmd == "lint" and args.fix:
         vault.mkdir(parents=True, exist_ok=True)
         with vault_lock(vault):

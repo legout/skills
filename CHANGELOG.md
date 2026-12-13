@@ -6,6 +6,8 @@ matching Git tag exists.
 
 ## Unreleased
 
+- `second-brain` (spec 0006, stage 1): `init --language/--search-languages` writes language rules into a new `schema.md`; `page --alias` sets search aliases (kept when omitted, `''` clears). Portable captures with `capture --source-id` and a `repo:`, `s3://`, `msgraph:` or query-free `https://` address, optional `--source-version` and `--project-root`, chain by source ID and never store a local path; signed links, credentials and paths leaving the project are refused before writing. Captures without an ID behave as before and are not migrated. New `references/formats.md`; Git sharing and merge guidance.
+
 ## 0.6.0 - 2026-12-09
 
 - `planning-contract`, `shape-design`, and `write-implementation-plan` now use an approved goal, its evidence, and its boundaries for small changes. Plans specify files and interfaces only where needed; Foreman plans still supply the fields and verifier required by `/to-issues`. Other plans need a separate verification task only for an integration claim or a project requirement. `agent-guardrails` calls for a failing regression test when a bug has a cheap, stable reproduction, not a new test for every behavior.

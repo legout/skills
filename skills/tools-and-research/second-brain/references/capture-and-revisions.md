@@ -11,6 +11,24 @@ uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Existing document" \
 
 Existing project files, including files under `data/`, stay where they are: a `file://` source is hashed and linked in place. The hash identifies the observed version; it does not preserve the bytes. When old local versions matter, rely on the owner's backup or version control.
 
+## Portable captures for shared bundles
+
+A `file://` source only works on the machine that captured it. When the bundle is shared through Git or used from several checkouts, capture with a source ID and a portable address ([formats](formats.md)):
+
+```bash
+uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Assembly rules" \
+  --source-id assembly-rules --source repo:docs/rules.pdf --body-file /path/to/text.md --scope full
+uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Supplier manual" \
+  --source-id supplier-manual --source s3://team-docs/manuals/m.pdf --source-version <VersionId> \
+  --original /tmp/download/m.pdf --body-file /path/to/text.md
+```
+
+- Choose the ID deliberately and reuse it for every version of the same document; ask the owner when unsure. Never derive it from a file name, path or hash. A moved document keeps its ID; a different document gets its own, even with identical bytes.
+- `repo:` paths are relative to the project root, by default the bundle's parent folder (`repo/knowledge/`); pass `--project-root` for another layout. It is never stored.
+- `--original` is only a local working copy to hash (and archive with `--archive-original`); its path is never stored. For OneDrive, SharePoint or S3, an authorized tool downloads the file and its text; pass the durable address (`msgraph:drives/<drive>/items/<item>` or `s3://bucket/key`) and the version it reports. A synced local folder is working material, not the address. If access is unclear, do not read.
+- The CLI refuses signed or temporary links, URLs with credentials, queries or fragments, and paths leaving the project, before writing anything.
+- Existing captures are not migrated; [which capture is new and which chain it joins](#honest-scope) is decided by the ID.
+
 ## Archive newly acquired originals
 
 Use `--original <file> --archive-original` only for an attachment received in this workflow or a download without a reliable project location; the task context, not a path guess, decides that. The copy goes to `_raw/`; preserved bytes are reused, never duplicated.
@@ -23,13 +41,15 @@ uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Downloaded paper" \
 
 ## Honest scope
 
-- A capture with the same source URI, text, scope, original bytes and origin projects returns the existing snapshot (with `--archive-original`, only one that already references a verified preserved copy). Otherwise it creates a new snapshot, linked to the latest earlier capture of the same URI; a different URI starts a new history. Hashes identify what was captured; they do not prove authenticity, completeness or present availability.
-- `--scope excerpt` is the default; pass `full` only for complete text. Older captures without `capture_scope` have unknown scope; never treat them as complete. For a URL you have not read, write a labeled draft pointer with `add --status draft`, never a capture.
+- **Same capture:** the same source ID (or no ID), source address or URI, version, text, scope, original bytes and origin projects return the existing snapshot; with `--archive-original`, only one that already references a verified preserved copy.
+- **New snapshot, same chain:** anything else creates a snapshot linked to the latest earlier capture of its chain. With an ID the chain is that ID, so a moved document under the same ID, even with identical bytes, becomes a successor at its new address. Without an ID the chain is the URI, so a new URI starts another chain.
+- Chains with and without an ID never merge, and a different ID always starts its own. Hashes identify what was captured; they do not prove authenticity, completeness or present availability.
+- `--scope excerpt` is the default; pass `full` only for complete text. A shortened table, a selection or a summary is an excerpt: state at the top of the captured text what it covers and what it leaves out. When extraction loses something that carries meaning (a checked box, a diagram, a legend, a highlighted cell), describe it in the capture or name the gap. An unreachable original is an evidence gap, not evidence against a claim. Older captures without `capture_scope` have unknown scope; never treat them as complete. For a URL you have not read, write a labeled draft pointer with `add --status draft`, never a capture.
 - `sources/` records what one source says; maintained pages hold the current source-grounded synthesis. Compare supporting, narrowing and contradicting material before compiling, and keep provenance beside each material claim.
 
 ## Refresh a changed source
 
-Re-read the source; if it changed, `capture` it again — identical text returns the existing snapshot, changed text becomes a linked one. Compare the owning page's material claims against the newest snapshot and sort each as unchanged, updated, contradicted or unreachable. Then revise the page with `page`, supersede an atomic claim that is now wrong with `add --supersedes`, or leave the page `draft` and record the open question. A failed fetch is an evidence gap, not a falsity. `lint` lists pages that still cite a superseded snapshot.
+Re-read the source and `capture` it again with the same ID or URI; [honest scope](#honest-scope) decides whether that returns the existing snapshot or adds a linked one. Compare the owning page's material claims against the newest snapshot and sort each as unchanged, updated, contradicted or unreachable. Then revise the page with `page`, supersede an atomic claim that is now wrong with `add --supersedes`, or leave the page `draft` and record the open question. A failed fetch is an evidence gap, not a falsity. `lint` lists pages that still cite a superseded snapshot.
 
 ## Revise the right surface
 

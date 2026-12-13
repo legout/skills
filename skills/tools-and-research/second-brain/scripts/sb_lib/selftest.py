@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -215,9 +216,69 @@ def integrity_checks() -> dict[str, bool]:
         evaluated = run("eval", str(cases))
         alias_ok &= evaluated.returncode == 0 and "MRR@10=1.000" in evaluated.stdout
         alias_ok &= "FTS current" in run("lint").stdout
-        return {"write commands preserve protected originals": all(protected),
-                "page revisions preserve owner metadata and reset verification": bool(metadata_ok),
-                "rebuilt indexes retrieve inline and block aliases": bool(alias_ok)}
+        checks = {"write commands preserve protected originals": all(protected),
+                  "page revisions preserve owner metadata and reset verification": bool(metadata_ok),
+                  "rebuilt indexes retrieve inline and block aliases": bool(alias_ok)}
+        checks.update(language_checks(Path(td)))
+        return checks
+
+
+def language_checks(root: Path) -> dict[str, bool]:
+    """Spec 0006 A1: language rules only on a new schema; --alias round-trips through revisions."""
+    vault = root / "de-bundle"
+
+    def run(*args: str, body: str = "") -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(vault), *args],
+                              input=body, text=True, capture_output=True)
+
+    created = run("init", "--language", "de", "--search-languages", "de,en")
+    schema = (vault / "schema.md").read_bytes()
+    repeated = run("init", "--language", "en")
+    bad_code = run("init", "--language", "Deutsch")
+    rules_ok = (created.returncode == repeated.returncode == 0 and bad_code.returncode != 0
+                and b"Wiki language: `de`" in schema and b"Search languages: `de`, `en`" in schema
+                and (vault / "schema.md").read_bytes() == schema and "nothing written" in repeated.stdout
+                and b"{language_rules}" not in schema)
+    # An existing bundle, even one without schema.md, is never modified by language options.
+    index_only = root / "index-only"
+    index_only.mkdir()
+    (index_only / "index.md").write_text("# Old bundle\n", encoding="utf-8")
+    for bundle in (vault, index_only):
+        files = {p: p.read_bytes() for p in bundle.rglob("*") if p.is_file()}
+        refused = subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(bundle), "init",
+                                  "--language", "fr"], text=True, capture_output=True)
+        blank = [subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(bundle), "init", *option],
+                                text=True, capture_output=True)
+                 for option in (("--language", " "), ("--search-languages", "de,"))]
+        rules_ok &= (refused.returncode == 0 and "nothing written" in refused.stdout
+                     and all(r.returncode != 0 for r in blank)
+                     and files == {p: p.read_bytes() for p in bundle.rglob("*") if p.is_file()})
+
+    assert run("capture", "Guideline", "--source", "https://example.org/guideline", "--body-file", "-",
+               body="A bill of materials lists every part.").returncode == 0
+    capture = next((vault / "sources").glob("*/guideline.md")).relative_to(vault).as_posix()
+    page = vault / "concepts/stuckliste.md"
+    args = ("page", "concept", "Stückliste", "--body-file", "-", "--related", capture)
+    made = run(*args, "--alias", "bill of materials", "--alias", "BOM", body="Eine Stückliste nennt alle Teile.")
+    kept = run(*args, "--expect-sha256", file_sha256(page), "--reason", "Ergänzung",
+               body="Eine Stückliste nennt alle Teile mit Menge.")
+    assert run("index").returncode == 0
+    found = all(str(page) in run("search", query, "-n", "3").stdout for query in ("Stückliste", "bill of materials"))
+    kept_aliases = (page.read_text(encoding="utf-8").count("aliases:") == 1
+                    and _capture_fields(page).get("aliases") == "bill of materials, BOM")
+    replaced = run(*args, "--alias", "Teileliste", "--expect-sha256", file_sha256(page),
+                   "--reason", "Alias", body="Eine Stückliste nennt alle Teile mit Menge.")
+    replaced_ok = _capture_fields(page).get("aliases") == "Teileliste"
+    cleared = run(*args, "--alias", "", "--expect-sha256", file_sha256(page),
+                  "--reason", "Ohne Alias", body="Eine Stückliste nennt alle Teile mit Menge.")
+    return {
+        "init writes language rules only into a new schema": rules_ok,
+        "page aliases survive revisions and find the page in both languages": (
+            made.returncode == kept.returncode == 0 and found and kept_aliases),
+        "--alias replaces the list and '' clears it": (
+            replaced.returncode == cleared.returncode == 0 and replaced_ok
+            and "aliases" not in _capture_fields(page)),
+    }
 
 
 def init_hook_check(root: Path) -> bool:
@@ -419,7 +480,215 @@ def audit_checks() -> dict[str, bool]:
             f"---\ntype: changelog\nnote: |\n  ## {today}\n---\n# Old Log\n\n## {today}\n* **Note**")
         checks["add and idea are logged"] = "`notes/" in (vault / "log.md").read_text(encoding="utf-8") and all(
             name in (vault / "log.md").read_text(encoding="utf-8") for name in ("evidence.md", "table-note.md"))
+        checks.update(portable_capture_checks(root))
         return checks
+
+
+def portable_capture_checks(root: Path) -> dict[str, bool]:
+    """Spec 0006 A2: a source ID keeps one history across checkouts; no local path is persisted."""
+    project = root / "portable" / "project"
+    vault = project / "knowledge"
+    (project / "docs").mkdir(parents=True)
+    (project / "docs/rules.txt").write_text("Rule v1.\n", encoding="utf-8")
+
+    def run(*args: str, body: str = "", bundle: Path = vault) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(bundle), *args],
+                              input=body, text=True, capture_output=True)
+
+    def captures(bundle: Path = vault) -> list[Path]:
+        return sorted(p for p in (bundle / "sources").rglob("*.md") if p.name != "index.md")
+
+    def snapshot_files(bundle: Path) -> dict[Path, bytes]:
+        return {p: p.read_bytes() for p in bundle.rglob("*") if p.is_file()}
+
+    def previous(path: Path) -> str:
+        match = re.search(r"^## Previous capture\n\n- \[[^\]]*\]\(([^)]+)\)", path.read_text(encoding="utf-8"), re.M)
+        return Path(match.group(1)).name if match else ""
+
+    checks: dict[str, bool] = {}
+    assert run("init").returncode == 0
+    first = run("capture", "Rules", "--source-id", "rules", "--source", "repo:docs/rules.txt",
+                "--body-file", "-", body="Rule v1.")
+    [rules] = captures()
+    meta = _capture_fields(rules)
+    leaked = [p for p, data in snapshot_files(vault).items()
+              if p.name != "index.db" and (str(root).encode() in data or b"file:" in data)]
+    checks["portable capture stores ID and repo address, never a local path"] = (
+        first.returncode == 0 and meta.get("source_id") == "rules"
+        and meta.get("source_uri") == meta.get("source_address") == "repo:docs/rules.txt"
+        and meta.get("original_sha256") == hashlib.sha256(b"Rule v1.\n").hexdigest()
+        and "original_uri" not in meta and not leaked
+        and "(../../../docs/rules.txt)" in rules.read_text(encoding="utf-8"))
+
+    # A second checkout under another root finds the same capture.
+    other = root / "portable" / "elsewhere" / "project"
+    shutil.copytree(project, other)
+    other_vault = other / "knowledge"
+    again = run("capture", "Rules", "--source-id", "rules", "--source", "repo:docs/rules.txt",
+                "--body-file", "-", body="Rule v1.", bundle=other_vault)
+    checks["a second checkout re-imports without a new capture"] = (
+        again.returncode == 0 and "existing capture" in again.stdout and len(captures(other_vault)) == 1)
+
+    # Same ID: a moved file and a changed text extend the chain; another ID starts its own.
+    (project / "docs/rules.txt").rename(project / "docs/moved.txt")
+    moved = run("capture", "Rules", "--source-id", "rules", "--source", "repo:docs/moved.txt",
+                "--body-file", "-", body="Rule v1.")
+    (project / "docs/moved.txt").write_text("Rule v2.\n", encoding="utf-8")
+    changed = run("capture", "Rules", "--source-id", "rules", "--source", "repo:docs/moved.txt",
+                  "--body-file", "-", body="Rule v2.")
+    twin = run("capture", "Rules", "--source-id", "rules-copy", "--source", "repo:docs/moved.txt",
+               "--body-file", "-", body="Rule v2.")
+    by_id = {p.name: _capture_fields(p) for p in captures()}
+    checks["moves and new versions chain by source ID; equal bytes under another ID stay apart"] = (
+        moved.returncode == changed.returncode == twin.returncode == 0 and len(by_id) == 4
+        and previous(rules.with_name("rules-2.md")) == "rules.md"
+        and previous(rules.with_name("rules-3.md")) == "rules-2.md"
+        and by_id["rules-4.md"]["source_id"] == "rules-copy" and previous(rules.with_name("rules-4.md")) == "")
+
+    # External versions: two download paths of one version deduplicate; a new version chains.
+    downloads = (("dl-a.pdf", b"%PDF v1", "v1", "One."), ("dl-b.pdf", b"%PDF v1", "v1", "One."),
+                 ("dl-c.pdf", b"%PDF v2", "v2", "Two."))
+    s3 = []
+    for name, data, version, text in downloads:
+        (root / "portable" / name).write_bytes(data)
+        s3.append(run("capture", "Manual", "--source-id", "manual", "--source", "s3://team-docs/manuals/m.pdf",
+                      "--source-version", version, "--original", str(root / "portable" / name),
+                      "--body-file", "-", body=text))
+    manuals = [p for p in captures() if _capture_fields(p).get("source_id") == "manual"]
+    checks["an unchanged external version deduplicates across download paths"] = (
+        all(r.returncode == 0 for r in s3) and "existing capture" in s3[1].stdout and len(manuals) == 2
+        and previous(rules.with_name("manual-2.md")) == "manual.md"
+        and _capture_fields(rules.with_name("manual-2.md")).get("source_version") == "v2"
+        and not any("dl-" in p.read_text(encoding="utf-8") for p in manuals)
+        and "dl-" not in (vault / "log.md").read_text(encoding="utf-8"))
+
+    # Rejected sources leave nothing behind and never echo the secret part.
+    marker = "SIGmarker123"  # Stands in for a signature or credential that must never be echoed.
+    outside = root / "portable" / "outside.txt"
+    outside.write_text("outside\n", encoding="utf-8")
+    (project / "docs/escape.txt").symlink_to(outside)
+    (project / "docs/loop.txt").symlink_to(project / "docs/loop.txt")
+    (vault / ".sb.lock").unlink(missing_ok=True)  # A refusal must not even create the lock.
+    before = snapshot_files(vault)
+    rejected = [run("capture", "Bad", "--source-id", "bad", "--source", address, "--body-file", "-", body="x")
+                for address in ("repo:../outside.txt", "repo:docs/escape.txt", "repo:docs/missing.txt",
+                                f"https://example.org/f.pdf?X-Amz-Signature={marker}",
+                                f"https://user:{marker}@example.org/f.pdf",
+                                f"s3://team-docs/f.pdf?X-Amz-Signature={marker}",
+                                f"https://portal.example/manual.pdf;jsessionid={marker}",
+                                f"s3://team-docs/a`](../../../{marker}.md)`.pdf",
+                                f"file:///tmp/{marker}.pdf", f"repo:docs/loop.txt/{marker}",
+                                f"s3://team-docs/{marker} rules.pdf")]
+    rejected += [run("capture", "Bad", "--source-id", "Bad ID", "--source", "https://example.org/f.pdf",
+                     "--body-file", "-", body="x"),
+                 run("capture", "Bad", "--source-version", "v1", "--source", "https://example.org/f.pdf",
+                     "--body-file", "-", body="x"),
+                 run("capture", "Bad", "--source-id", "", "--source",
+                     f"https://example.org/f.pdf?X-Amz-Signature={marker}", "--body-file", "-", body="x")]
+    untouched = snapshot_files(vault) == before
+    valid = run("capture", "Bad", "--source-id", "bad", "--source", "https://example.org/f.pdf",
+                "--body-file", "-", body="x")  # Control: the clean https address is accepted
+    locked = (vault / ".sb.lock").is_file()  # and, like every writer, takes the bundle lock.
+    checks["invalid portable sources are refused before writing and never echoed"] = (
+        untouched and all(r.returncode != 0 and marker not in r.stdout + r.stderr for r in rejected)
+        and valid.returncode == 0 and locked and "bad.md" in {p.name for p in captures()}
+        and not any(marker.encode() in d for d in snapshot_files(vault).values()))
+
+    # Log messages stay literal: escapes in an accepted key never become Markdown structure.
+    escaped = run("capture", "Escaped", "--source-id", "escaped", "--source",
+                  r"s3://team-docs/a\n\n[guide](../guide.md)\1.pdf", "--body-file", "-", body="x")
+    log_text = (vault / "log.md").read_text(encoding="utf-8")
+    checks["log entries keep portable addresses literal"] = (
+        escaped.returncode == 0 and r"`s3://team-docs/a\n\n[guide](../guide.md)\1.pdf`" in log_text
+        and "\n[guide]" not in log_text)
+
+    # Ordinary file names and opaque provider versions are portable too.
+    (project / "docs/Assembly rules.pdf").write_bytes(b"%PDF rules")
+    spaced = run("capture", "Assembly rules", "--source-id", "assembly", "--source",
+                 "repo:docs/Assembly rules.pdf", "--body-file", "-", body="Assembly.")
+    opaque = run("capture", "Opaque", "--source-id", "opaque", "--source", "s3://team-docs/o.pdf",
+                 "--source-version", "3/L4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY", "--body-file", "-", body="Opaque.")
+    spaced_text = next(p for p in captures() if p.name == "assembly-rules.md").read_text(encoding="utf-8")
+    checks["repo paths with spaces and opaque version IDs are accepted"] = (
+        spaced.returncode == opaque.returncode == 0 and "(../../../docs/Assembly%20rules.pdf)" in spaced_text
+        and _capture_fields(next(p for p in captures() if p.name == "opaque.md")).get("source_version")
+        == "3/L4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY")
+
+    # Same-second captures of one ID under different titles: the unreplaced one is the predecessor.
+    tie = root / "portable" / "tie"
+    assert run("init", bundle=tie).returncode == 0
+    day = tie / "sources/2026-01-01"
+    day.mkdir(parents=True)
+    head = ("---\ntype: \"source\"\ngenerated: {{ by: t, at: 2026-01-01T00:00:00Z }}\n"
+            "capture_scope: \"full\"\nsource_uri: \"https://example.org/{0}\"\ncontent_sha256: {1}\n"
+            "original_sha256: \nsource_id: \"tied\"\n---\n\n# {0}\n\n{0}\n")
+    (day / "rules.md").write_text(head.format("rules", "a" * 64), encoding="utf-8")
+    (day / "rules-2.md").write_text(head.format("rules", "b" * 64)
+                                    + "\n## Previous capture\n\n- [rules](rules.md)\n", encoding="utf-8")
+    quoted = "\n~~~md\n## Previous capture\n\n- [archive](rules.md)\n~~~\n"  # An example in the text.
+    (day / "renamed.md").write_text(head.format("renamed", "c" * 64) + quoted
+                                    + "\n## Previous capture\n\n- [rules](rules-2.md)\n", encoding="utf-8")
+    tied = run("capture", "Renamed", "--source-id", "tied", "--source", "https://example.org/renamed",
+               "--body-file", "-", body="Newest.", bundle=tie)
+    newest = next(p for p in captures(tie) if p.parent != day)
+    newest_link = re.findall(r"^## Previous capture\n\n- \[[^\]]*\]\(([^)]+)\)", newest.read_text(encoding="utf-8"), re.M)
+    checks["a same-second tie chains to the capture nothing replaced"] = (
+        tied.returncode == 0 and [Path(link).name for link in newest_link] == ["renamed.md"])
+
+    # One URI with and without an ID: separate first captures in either order.
+    mixed = root / "portable" / "mixed"
+    results = []
+    for order in (("", "mix"), ("mix", "")):
+        bundle = mixed / (order[0] or "legacy-first")
+        assert run("init", bundle=bundle).returncode == 0
+        first_paths = {}
+        for source_id in order:
+            flag = ("--source-id", source_id) if source_id else ()
+            made = run("capture", "Mixed", *flag, "--source", "https://example.org/mixed",
+                       "--body-file", "-", body="Same text.", bundle=bundle)
+            results.append(made)
+            first_paths[source_id] = made.stdout.split("captured: ", 1)[-1].split("\n", 1)[0].strip()
+        files = captures(bundle)
+        legacy = next(p for p in files if not _capture_fields(p).get("source_id"))
+        legacy_bytes = legacy.read_bytes()
+        for source_id in order:  # Each repeat returns its own first capture.
+            flag = ("--source-id", source_id) if source_id else ()
+            again = run("capture", "Mixed", *flag, "--source", "https://example.org/mixed",
+                        "--body-file", "-", body="Same text.", bundle=bundle)
+            results.append(f"existing capture: {first_paths[source_id]}" in again.stdout)
+        results.append(len(files) == 2 and all(previous(p) == "" for p in files)
+                       and {bool(_capture_fields(p).get("source_id")) for p in files} == {True, False}
+                       and len(set(first_paths.values())) == 2 and legacy.read_bytes() == legacy_bytes)
+        for source_id in order:
+            flag = ("--source-id", source_id) if source_id else ()
+            results.append(run("capture", "Mixed", *flag, "--source", "https://example.org/mixed",
+                               "--body-file", "-", body="Changed text.", bundle=bundle))
+        changed = [p for p in captures(bundle) if p not in files]
+        results.append(len(changed) == 2 and legacy.read_bytes() == legacy_bytes and all(
+            previous(p) == next(f.name for f in files if bool(_capture_fields(f).get("source_id"))
+                                == bool(_capture_fields(p).get("source_id"))) for p in changed))
+    # A legacy capture carrying an owner-added source_version still deduplicates without an ID.
+    owned = mixed / "legacy-first" / "sources"
+    first_legacy = next(p for p in sorted(owned.rglob("mixed*.md")) if not _capture_fields(p).get("source_id")
+                        and previous(p) == "")
+    first_legacy.write_text(first_legacy.read_text(encoding="utf-8").replace(
+        "---\n\n", 'source_version: "owner"\n---\n\n', 1), encoding="utf-8")
+    repeat = run("capture", "Mixed", "--source", "https://example.org/mixed", "--body-file", "-",
+                 body="Same text.", bundle=mixed / "legacy-first")
+    results.append("existing capture" in repeat.stdout)
+    checks["captures with and without an ID never share a chain"] = all(
+        r if isinstance(r, bool) else r.returncode == 0 for r in results)
+
+    # A4: a fresh checkout without index.db rebuilds without touching any versioned file.
+    fresh = root / "portable" / "fresh"
+    shutil.copytree(vault, fresh, ignore=shutil.ignore_patterns("index.db", ".sb.lock"))
+    versioned = snapshot_files(fresh)
+    rebuilt = run("index", bundle=fresh)
+    checks["a checkout without index.db rebuilds without changing versioned files"] = (
+        rebuilt.returncode == 0 and (fresh / "index.db").is_file()
+        and {p: d for p, d in snapshot_files(fresh).items() if p.name not in ("index.db", ".sb.lock")} == versioned
+        and "Rules" in run("search", "Rule", bundle=fresh).stdout)
+    return checks
 
 
 def coverage_checks() -> dict[str, bool]:

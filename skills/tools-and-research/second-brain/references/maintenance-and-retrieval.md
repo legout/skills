@@ -6,7 +6,28 @@
 uv run <skill-dir>/scripts/sb.py --vault knowledge init
 ```
 
-`init` creates the bundle structure, a `schema.md` for the owner's rules and the indexes; for a bundle inside the current project it prints a short `AGENTS.md` hook to add by hand. It never rewrites an existing schema or migrates documents. An existing vault needs one authorized `index` run after a CLI upgrade that changes the index layout; `search` and `lint` say so.
+`init` creates the bundle structure, a `schema.md` for the owner's rules and the indexes; for a bundle inside the current project it prints a short `AGENTS.md` hook to add by hand. It never rewrites an existing schema or migrates documents. `--language de --search-languages de,en` writes the wiki language and the search languages into a new schema; for an existing bundle, state them under *Owner conventions* in `schema.md`.
+
+## Share a bundle through Git
+
+The team default is the bundle as its own folder in the project repository (`repo/knowledge/`), with portable captures ([capture](capture-and-revisions.md#portable-captures-for-shared-bundles)). Version the shared minimum: `schema.md`, `log.md`, the root and folder `index.md` files (curated and generated parts), the maintained pages and notes, and the captures approved for this readership. Add files deliberately instead of `git add .`, and ignore what stays local:
+
+```gitignore
+knowledge/index.db
+knowledge/index.db-*
+knowledge/.index.db.*.tmp
+knowledge/.sb.lock
+knowledge/personal/
+knowledge/_raw/
+knowledge/.history/
+downloads/
+.env
+*.key
+```
+
+`_raw/` and `.history/` hold unreviewed archives and prior page bytes; version a file from them only after an explicit decision (`git add -f`), and keep every original a shared page relies on available to the team, for example as a `repo:` file. Adapt the download and secret patterns to the project. A fresh checkout needs one authorized `index` run; it rebuilds `index.db` and leaves the versioned files unchanged.
+
+Git owns branches, review and merge. The lock protects one checkout, not separate clones. After a merge conflict, merge the domain content, the log entries and the human-written index text by hand, keeping both sides' changes and evidence; never take one side by timestamp. Then run `index`, which rewrites only the generated index blocks, and `lint`. An existing vault needs one authorized `index` run after a CLI upgrade that changes the index layout; `search` and `lint` say so.
 
 ## Structural checks are not compilation
 

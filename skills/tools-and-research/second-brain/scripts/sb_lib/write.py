@@ -17,6 +17,7 @@ from .common import (
     ACTOR,
     FRONTMATTER_FIELD,
     HOOK_BLOCK,
+    LANGUAGE_RE,
     PAGE_FOLDERS,
     RESERVED,
     VALID_STATUS,
@@ -31,12 +32,14 @@ from .common import (
     deprecate,
     file_sha256,
     format_markdown_body,
+    is_bundle,
     markdown_link,
     markdown_outside_code,
     md_links,
     now_utc,
     parse_instant,
     parse_note,
+    portable_source,
     preserved_original,
     project_origins,
     resolve_link,
@@ -51,6 +54,8 @@ from .index import (
 from .maintenance import (
     uncited_captures,
 )
+
+PREVIOUS_TAIL_RE = re.compile(r"\n## Previous capture\n\n- \[(?:\\.|[^\]\\])*\]\(([^)]+)\)\n*\Z")
 
 
 def mutable_note(vault: Path, rel: str, *, allow_source: bool = False) -> Path:
@@ -289,6 +294,13 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
     fm += f"generated: {{ by: {ACTOR}, at: {now_utc()} }}\n" + stale_after
     if args.tags and args.tags.strip():
         fm += f"tags: {json.dumps([t.strip() for t in args.tags.split(',') if t.strip()], ensure_ascii=False)}\n"
+    aliases = getattr(args, "alias", None)
+    if aliases is not None:
+        aliases = list(dict.fromkeys(a.strip() for a in aliases if a.strip()))
+        if any(any(c in a for c in "\r\n") for a in aliases):
+            sys.exit("[sb] --alias must be single-line")
+        if aliases:
+            fm += f"aliases: {json.dumps(aliases, ensure_ascii=False)}\n"
     if origins:
         fm += f"origin_projects: {json.dumps(origins)}\n"
     if args.source:
@@ -303,6 +315,8 @@ def cmd_page(vault: Path, args: argparse.Namespace) -> int:
             replaced = {"type", "status", "generated", "verified", "sources", "origin_projects"}
             if args.tags is not None:
                 replaced.add("tags")
+            if aliases is not None:
+                replaced.add("aliases")
             if stale_after:
                 replaced.add("stale_after")
             fields = list(FRONTMATTER_FIELD.finditer(metadata))
@@ -357,6 +371,24 @@ def pending_capture_note(vault: Path) -> str:
     return (f"\n[sb] {pending} capture(s) in this bundle are not cited by any note or page; "
             "compile supported findings or defer explicitly")
 
+def portable_preflight(vault: Path, args: argparse.Namespace) -> tuple[Path | None, Path | None]:
+    """Validate portable options before the lock or any write (spec 0006 A2).
+
+    Returns (resolved repo: file, unresolved link target); both None outside repo:.
+    An explicitly given --source-id, even an empty one, always means portable mode.
+    """
+    source_id = getattr(args, "source_id", None)
+    version = getattr(args, "source_version", None)
+    project_root = getattr(args, "project_root", None)
+    if source_id is None:
+        if version is not None or project_root is not None:
+            raise ValueError("--source-version and --project-root need --source-id (portable capture)")
+        return None, None
+    root = Path(project_root).expanduser() if project_root else vault.resolve().parent
+    repo_file = portable_source(source_id, args.source, version or "", root)
+    # The link keeps the repo: path as written, so it never follows a symlink's target.
+    return repo_file, (root.resolve() / args.source[5:] if repo_file is not None else None)
+
 def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
     """Keep supplied source text as an immutable, repeat-safe Markdown snapshot."""
     vault = vault.resolve()
@@ -367,8 +399,14 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
     archive_original = getattr(args, "archive_original", False)
     if archive_original and not args.original:
         sys.exit("[sb] capture: --archive-original requires --original")
-    original = Path(args.original).expanduser().resolve() if args.original else None
-    if original is None and args.source.startswith("file://"):
+    try:
+        repo_file, repo_link_target = portable_preflight(vault, args)
+    except ValueError as exc:
+        sys.exit(f"[sb] capture: {exc}")
+    source_id = args.source_id or ""
+    version = args.source_version or ""
+    original = Path(args.original).expanduser().resolve() if args.original else repo_file
+    if original is None and not source_id and args.source.startswith("file://"):
         original = Path(urllib.parse.unquote(args.source[7:])).expanduser()
         original = (original if original.is_absolute() else vault / original).resolve()
     if original is not None and not original.is_file():
@@ -383,6 +421,8 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
     body_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
     previous = None
     previous_at: tuple = ()
+    replaced: set[str] = set()  # Chain members another member names as its previous capture.
+    chain_latest: list[tuple[tuple, Path]] = []
     archived_copy = (original if archive_original and original is not None
                      and any(original.is_relative_to(vault / folder) for folder in ("_raw", "raw")) else None)
     for path in (vault / "sources").rglob("*.md"):
@@ -391,7 +431,10 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
         meta = _capture_fields(path)
         if archive_original and archived_copy is None and meta.get("original_sha256") == original_hash:
             archived_copy = preserved_original(vault, path, meta, original_hash)
-        if (meta.get("source_uri") != args.source or meta.get("capture_scope") not in ("full", "excerpt")
+        # One chain per source ID; captures without an ID chain by URI. The two never mix.
+        in_chain = (meta.get("source_id") == source_id if source_id
+                    else not meta.get("source_id") and meta.get("source_uri") == args.source)
+        if (not in_chain or meta.get("capture_scope") not in ("full", "excerpt")
                 or not re.fullmatch(r"[0-9a-f]{64}", meta.get("content_sha256", ""))):
             continue  # Ignore unrelated and unmarked or malformed captures.
         # Capture time is immutable; mtime changes when a capture is verified.
@@ -402,19 +445,38 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
         if suffix is not None and (path.parent / f"{suffix.group(1)}.md").exists():
             number = int(suffix.group(2))  # A collision suffix only when the base file exists.
         captured_at = (stamp, path.parent.as_posix(), number)
+        # Only the trailing section the CLI generates counts, never a quoted example in the text.
+        link = PREVIOUS_TAIL_RE.search(path.read_text(encoding="utf-8", errors="replace"))
+        if link:
+            replaced.add(os.path.realpath(resolve_link(vault, path, link.group(1))))
         if previous is None or captured_at > previous_at:
             previous, previous_at = path, captured_at
+        chain_latest.append((captured_at, path))
         if (meta["content_sha256"] == body_hash and meta["capture_scope"] == args.scope
+                and (not source_id or meta.get("source_uri") == args.source
+                     and meta.get("source_version", "") == version)
                 and meta.get("original_sha256", "") == original_hash
                 and set(meta.get("origin_projects", "").split(", ") if meta.get("origin_projects") else []) == set(origins)
                 and (not archive_original or preserved_original(vault, path, meta, original_hash) is not None)):
             print(f"[sb] existing capture: {path}{pending_capture_note(vault)}")
             return 0
+    if previous is not None:
+        # Captures from the same second may differ in title, so the collision suffix cannot
+        # order them; within that second prefer the one no other chain member replaced.
+        tied = [p for at, p in chain_latest if at[0] == previous_at[0]]
+        heads = [p for p in tied if os.path.realpath(p) not in replaced]
+        if len(tied) > 1 and len(heads) == 1:
+            previous = heads[0]
     snapshot = dated_path(vault, "sources", title, dt.date.today().isoformat())
-    try:
-        link = source_link(vault, snapshot, args.source, 1)
-    except ValueError as exc:
-        sys.exit(f"[sb] capture: {exc}")
+    if repo_link_target is not None:
+        link = markdown_link(snapshot, repo_link_target, args.source[5:])
+    elif source_id:  # Backticks are refused, so the address stays inert text.
+        link = f"Source address: `{args.source}`" + (f", version `{version}`" if version else "")
+    else:
+        try:
+            link = source_link(vault, snapshot, args.source, 1)
+        except ValueError as exc:
+            sys.exit(f"[sb] capture: {exc}")
     frontmatter = (f'type: "source"\n'
                    f'generated: {{ by: {ACTOR}, at: {now_utc()} }}\n'
                    f'capture_scope: {json.dumps(args.scope)}\n'
@@ -422,11 +484,17 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
                    f'content_sha256: {body_hash}\n'
                    f'original_sha256: {original_hash}\n'
                    f'sources:\n  - {{ resource: {json.dumps(args.source, ensure_ascii=False)} }}\n')
+    if source_id:
+        frontmatter += (f"source_id: {json.dumps(source_id)}\n"
+                        f"source_address: {json.dumps(args.source, ensure_ascii=False)}\n")
+        if version:
+            frontmatter += f"source_version: {json.dumps(version)}\n"
     if origins:
         frontmatter += f"origin_projects: {json.dumps(origins)}\n"
     original_links = [f"- {link}"]
     if original is not None:
-        frontmatter += f'original_uri: {json.dumps(original.as_uri(), ensure_ascii=False)}\n'
+        if not source_id:  # A portable capture never records a local path.
+            frontmatter += f'original_uri: {json.dumps(original.as_uri(), ensure_ascii=False)}\n'
         if archive_original:
             if archived_copy is None:
                 archived_copy = vault / "_raw" / f"{snapshot.parent.name}-{snapshot.stem}" / original.name
@@ -438,7 +506,7 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
                     sys.exit(f"[sb] capture: cannot preserve original without overwriting: {exc}")
             frontmatter += f'preserved_original: {json.dumps(archived_copy.relative_to(vault).as_posix(), ensure_ascii=False)}\n'
             original_links.append(f"- {markdown_link(snapshot, archived_copy, 'Preserved original')}")
-        elif original.as_uri() != args.source:
+        elif not source_id and original.as_uri() != args.source:
             original_links.append(f"- {source_link(vault, snapshot, original.as_uri(), 2)}")
     sections = [f"# {title}", body, "## Original", "\n".join(original_links)]
     if previous is not None:
@@ -450,7 +518,8 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
             output.write(f"---\n{frontmatter}---\n\n" + "\n\n".join(sections) + "\n")
     except OSError as exc:
         sys.exit(f"[sb] capture: cannot create snapshot: {exc}")
-    write_log(vault, "Source capture", f"`{snapshot.relative_to(vault)}` from {args.source}")
+    shown = f"`{args.source}`" if source_id else args.source  # A portable address stays inert text.
+    write_log(vault, "Source capture", f"`{snapshot.relative_to(vault)}` from {shown}")
     print(f"[sb] captured: {snapshot}{pending_capture_note(vault)}")
     return cmd_index(vault)
 
@@ -605,10 +674,27 @@ def cmd_retract(vault: Path, value: str, apply: bool) -> int:
     print(f"[sb] retract --apply: {len(rewritten)} text file(s) rewritten, {remaining} location(s) remain")
     return 0 if not remaining else 1
 
-def cmd_init(vault: Path) -> int:
+def init_languages(language: str | None, search_languages: str | None) -> tuple[str, tuple[str, ...]]:
+    """Validate init's language options; a given option must hold a real code, never blanks."""
+    codes = [] if search_languages is None else [code.strip() for code in search_languages.split(",")]
+    given = ([] if language is None else [language.strip()]) + codes
+    if any(not LANGUAGE_RE.fullmatch(code) for code in given):
+        raise ValueError("--language and --search-languages take language codes such as de, en or pt-BR")
+    return (language or "").strip(), tuple(dict.fromkeys(codes))
+
+def cmd_init(vault: Path, language: str | None = None, search_languages: str | None = None) -> int:
     """Create missing OKF bundle structure and print the AGENTS.md hook."""
     vault = vault.resolve()
-    create_bundle(vault)
+    try:
+        language, searched = init_languages(language, search_languages)
+    except ValueError as exc:
+        sys.exit(f"[sb] init: {exc}")
+    if (language or searched) and is_bundle(vault):
+        # Language options only shape a new bundle; an existing one stays untouched.
+        print(f"[sb] {vault} is already a bundle; nothing written. State the wiki and search "
+              "languages under 'Owner conventions' in its schema.md")
+        return 0
+    create_bundle(vault, language, searched)
     print(f"[sb] OKF v0.2 bundle ready: {vault}")
     try:
         hook_vault = vault.relative_to(Path.cwd().resolve()).as_posix()

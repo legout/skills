@@ -343,7 +343,8 @@ def write_log(vault: Path, label: str, message: str) -> None:
     line = f"* **{label}**: {message}"
     head, body = text[:insert_at], text[insert_at:]
     if re.search(rf"^## {today}\n", body, re.M):
-        body = re.sub(rf"^## {today}\n", f"## {today}\n{line}\n", body, count=1, flags=re.M)
+        # A callback keeps the message literal; a replacement string would expand \n and \1.
+        body = re.sub(rf"^## {today}\n", lambda _: f"## {today}\n{line}\n", body, count=1, flags=re.M)
     else:
         body = f"\n## {today}\n{line}\n" + body
     text = head + body
@@ -378,13 +379,27 @@ is defined by that skill, not here.
 
 ## Owner conventions
 
-- Wiki language: follow the language of existing pages unless stated here.
-- Add placement rules, naming, tags or project IDs this bundle should follow.
+{language_rules}- Add placement rules, naming, tags or project IDs this bundle should follow.
 - Optionally note merge and split rules for compilation, e.g. one concept page per
   mechanism, or concepts to keep separate.
 """
 
-def create_bundle(vault: Path) -> None:
+LANGUAGE_RE = re.compile(r"[a-z]{2,3}(?:-[A-Za-z0-9]{1,8})*")
+
+def language_rules(language: str = "", search_languages: tuple[str, ...] = ()) -> str:
+    """Owner-convention lines for a new schema; without options the earlier rule stays."""
+    if not language:
+        rules = "- Wiki language: follow the language of existing pages unless stated here.\n"
+    else:
+        rules = (f"- Wiki language: `{language}`. Write maintained pages in it and answer in the\n"
+                 "  language of the question; keep quotations, codes and column names as in the source.\n")
+    if search_languages:
+        rules += (f"- Search languages: {', '.join(f'`{code}`' for code in search_languages)}. Give maintained\n"
+                  "  pages aliases (`page --alias`) for the terms readers search in these languages;\n"
+                  "  aliases are search aids, not translations, and hide no results.\n")
+    return rules
+
+def create_bundle(vault: Path, language: str = "", search_languages: tuple[str, ...] = ()) -> None:
     """Create missing OKF structure; existing files are never replaced (`init` only)."""
     vault.mkdir(parents=True, exist_ok=True)
     (vault / "notes").mkdir(exist_ok=True)
@@ -395,7 +410,8 @@ def create_bundle(vault: Path) -> None:
     (vault / "_raw").mkdir(exist_ok=True)
     schema = vault / "schema.md"
     if not schema.exists():
-        schema.write_text(DEFAULT_SCHEMA, encoding="utf-8")
+        rules = language_rules(language, search_languages)
+        schema.write_text(DEFAULT_SCHEMA.replace("{language_rules}", rules), encoding="utf-8")
     index = vault / "index.md"
     created = not index.exists()
     if created:
@@ -409,6 +425,67 @@ def create_bundle(vault: Path) -> None:
         (vault / "log.md").write_text("# Update Log\n", encoding="utf-8")
     if created:
         write_log(vault, "Initialization", f"Bundle created — {now_utc()} by {ACTOR}")
+
+SOURCE_ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,79}")
+S3_RE = re.compile(r"s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/[^?#]+")
+MSGRAPH_RE = re.compile(r"msgraph:drives/[A-Za-z0-9!_.-]+/items/[A-Za-z0-9!_.-]+")
+
+def portable_source(source_id: str, address: str, version: str, project_root: Path) -> Path | None:
+    """Validate a portable capture (spec 0006 A2) before anything is written.
+
+    Returns the project file of a `repo:` address, else None. Messages name the rule,
+    never the value, so a signed URL or a credential cannot leak through an error.
+    """
+    if not SOURCE_ID_RE.fullmatch(source_id):
+        raise ValueError("--source-id must match [a-z0-9][a-z0-9._-]*, at most 80 characters")
+    # Opaque provider IDs (an S3 VersionId may hold / and +) are stored as JSON and shown in code spans.
+    if version and (len(version) > 1024 or "`" in version
+                    or any(c.isspace() or not c.isprintable() for c in version)):
+        raise ValueError("--source-version must be printable, without spaces or backticks, at most 1024 characters")
+    if "`" in address or any(not c.isprintable() or c.isspace() and c != " " for c in address):
+        raise ValueError("a portable --source must not contain backticks, tabs, line breaks or control characters")
+    if address.startswith("repo:"):
+        rel = address[5:]
+        if (not rel or rel.startswith("/") or "\\" in rel or rel != rel.strip()
+                or any(part in ("", ".", "..") for part in rel.split("/"))):
+            raise ValueError("repo: takes a normalized path relative to the project root, without '..'")
+        try:
+            root = project_root.resolve()
+            target = (root / rel).resolve()
+            inside = target.is_relative_to(root)
+            is_file = inside and target.is_file()
+        except (OSError, RuntimeError):  # Symlink loops and overlong names; the error text holds the path.
+            raise ValueError("repo: path cannot be resolved below the project root") from None
+        if not inside:
+            raise ValueError("repo: path leaves the project root")
+        if not is_file:
+            raise ValueError("repo: path is not a file below the project root; check --project-root")
+        return target
+    if " " in address:
+        raise ValueError("only repo: paths may contain spaces; encode them in URLs and keys")
+    if address.startswith("s3://"):
+        if not S3_RE.fullmatch(address):
+            raise ValueError("s3: use s3://<bucket>/<key> without query, fragment or credentials")
+        return None
+    if address.startswith("msgraph:"):
+        if not MSGRAPH_RE.fullmatch(address):
+            raise ValueError("msgraph: use msgraph:drives/<drive-id>/items/<item-id>")
+        return None
+    if address.startswith("https://"):
+        if "?" in address or "#" in address or ";" in address:
+            raise ValueError("https: a portable address must not contain a query, fragment or ';' "
+                             "parameters (signed, session or temporary links are not stored)")
+        try:
+            parts = urllib.parse.urlsplit(address)
+            host = parts.hostname
+        except ValueError:
+            raise ValueError("https: address is not a valid URL") from None
+        if "@" in parts.netloc:
+            raise ValueError("https: a portable address must not contain user credentials")
+        if not host:
+            raise ValueError("https: address needs a host")
+        return None
+    raise ValueError("a portable --source must start with repo:, s3://, msgraph:drives/ or https://")
 
 def deprecate(vault: Path, target: Path, successor_rel: str, successor_title: str) -> None:
     """OKF claim update: retain the previous claim and mark it deprecated."""

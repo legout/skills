@@ -16,6 +16,7 @@ The CLI stores the Markdown you author without reflowing it and never synthesize
 ## Routing
 
 - A reusable distinction → `concept`; a concrete tracked thing (person, product, device) → `entity`; a current factual lookup such as a field mapping, price or API rule → `reference`; a repeatable procedure → `playbook`; the cross-source picture of a theme → `topic`.
+- A collection reference (a table, a field list) owns its values; give a concept its own page only when readers need its meaning, rules or exceptions beyond the lookup row, and link it to the reference instead of copying values. A reported, dated observation (sample, count, share) keeps its period, population and limits and is not a current measurement.
 - A bounded investigation or unresolved question stays a dated note. No page per inventory row; no session copied into a topic.
 - Create a page when a subject appears in two or more sources or is central to one; keep passing mentions as mentions, and consider splitting a page that grows past roughly 200 lines.
 - Do not create folders beside these, such as `syntheses/` or a `skills/` folder inside the wiki.
@@ -45,6 +46,6 @@ uv run <skill-dir>/scripts/sb.py --vault knowledge page reference "Data schema" 
 
 ## Finish the topic block
 
-Historical notes stay; only superseded claims become deprecated. Keep the human-curated part of the root `index.md` pointing at current maintained pages.
+Historical notes stay; only superseded claims become deprecated. Keep the human-curated part of the root `index.md` pointing at current maintained pages, each with a one-line description of the questions it answers.
 
 Legitimate deferrals: explicit capture-only scope, insufficient evidence, an unresolved contradiction. Simply not calling `page` is not integration.
