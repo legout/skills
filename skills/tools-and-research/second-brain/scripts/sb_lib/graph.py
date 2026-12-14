@@ -20,6 +20,7 @@ from .common import (
     is_personal,
     md_link_targets,
     note_files,
+    replaced_captures,
     resolve_link,
     source_sections,
     strip_superseded_footer,
@@ -153,6 +154,8 @@ def edges(vault: Path) -> list[tuple[str, str, str, str]]:
         if (old_path.is_relative_to(vault) and new_path.is_relative_to(vault)
                 and not is_personal(vault, old_path) and not is_personal(vault, new_path)):
             found.add((rel(vault, new_path), "supersedes", rel(vault, old_path), ""))
+    # Local only: a repair's twin replaces its legacy capture, never the other way round.
+    found.update((twin, "supersedes", legacy, "") for legacy, twin in replaced_captures(vault).items())
     return sorted(found)
 
 

@@ -9,16 +9,18 @@ The CLI stores the Markdown you author without reflowing it and never synthesize
 - **Record a failure or lesson:** `add -t failure` with *Context*, *Symptom*, *Root cause*, *Fix* and the generalizable *Rule*. Merge duplicates, redact secrets, and never invent a lesson to fill a quota (two to seven per session is typical).
 - **Save a session:** extract at most 3–5 durable outcomes, not a diary. Reuse existing captures and compile related outcomes into the affected pages; several notes may support one page. Leave genuine open questions as `idea` drafts.
 - **Ingest a source:** read it, compare it against the wiki, then compile supported findings. Capture excerpts or summaries only where useful ([capture details](capture-and-revisions.md)). One source does not need a new topic or a page in every folder.
-- **Compile existing captures:** read current and superseded versions as history, identify the current supported claims and update their owning pages. Cite original evidence; another agent's synthesis is not independent corroboration.
+- **Compile existing captures:** read current and superseded versions as history, identify the current supported claims and update their owning pages ([without loss](#compile-without-loss)). Cite original evidence; another agent's synthesis is not independent corroboration.
 - **Explore connections:** propose evidence-grounded links, topics or gaps; ask for approval where the exploration contract requires it. A proposed connection is not confirmed knowledge.
 - **Capture only / one research draft:** write only the requested capture and state the deferral. Open questions are not facts.
 
 ## Routing
 
 - A reusable distinction → `concept`; a concrete tracked thing (person, product, device) → `entity`; a current factual lookup such as a field mapping, price or API rule → `reference`; a repeatable procedure → `playbook`; the cross-source picture of a theme → `topic`.
-- A collection reference (a table, a field list) owns its values; give a concept its own page only when readers need its meaning, rules or exceptions beyond the lookup row, and link it to the reference instead of copying values. A reported, dated observation (sample, count, share) keeps its period, population and limits and is not a current measurement.
+- **One owner per rule:** one reference holds the complete values or exact rule (table, formula, join condition); other pages explain its meaning briefly where it is used and link there, never keeping an independently maintained copy. Give a concept its own page only when readers need its meaning, rules or exceptions beyond the lookup row. Split a collection by distinct reader question, scope or reason to change, not by line count; keep related variants and their exceptions comparable. No page per field, language or mere mention.
+- A playbook leads from a real starting question through inputs and decisions to the result and how to check it; several small cases may share one. Reading only the playbook, a reader sees which variant applies when and where the exact rule lives.
+- A reported, dated observation (sample, count, share) keeps its period, population and limits and is not a current measurement.
 - A bounded investigation or unresolved question stays a dated note. No page per inventory row; no session copied into a topic.
-- Create a page when a subject appears in two or more sources or is central to one; keep passing mentions as mentions, and consider splitting a page that grows past roughly 200 lines.
+- Create a page when a subject appears in two or more sources or is central to one; keep passing mentions as mentions.
 - Do not create folders beside these, such as `syntheses/` or a `skills/` folder inside the wiki.
 
 ## Commands
@@ -44,8 +46,20 @@ uv run <skill-dir>/scripts/sb.py --vault knowledge page reference "Data schema" 
 
 `--origin-project <id>` records where knowledge arose, not where it applies, and never changes vault routing. Reuse known stable IDs; clarify an ambiguous identity instead of guessing from the working directory, and add a project only when its evidence contributes. A transferable finding from a project without a bundle goes global with its ID; project-only facts never fall back to global. Do not build per-project folder trees or bulk-retag existing pages.
 
+## Compile without loss
+
+For a full build or content update (for partial work, the assigned slice), not for capture-only work:
+
+1. Read the relevant sections, tables, images, languages and use cases before writing.
+2. Assign each independently usable item, including edge cases, counterexamples, samples, workflows and data limits, to its owning page, or defer it with its reason and intended target. A detail may stay in the capture when the owning page points to it precisely; a bare source link does not carry an exception that changes what a reader does.
+3. Keep this assignment as working material, never as a file in the bundle. Before finishing, compare open items with the pages you actually wrote, and check short texts too (index entries, overviews, playbook steps) for independent copies of complete mutable rules, values or limits: link to the owning reference instead, keeping enough to decide which variant or exception applies. A worked example may use a needed value with its own exact evidence; a copied lookup table is not an example.
+
+## Rebuild in a new bundle
+
+Rebuild only with the owner's approval and into a **new** bundle; never overwrite an old wiki or use it unchecked as a source. Compile from the originals first, then compare with the predecessors the owner admitted: for each core task they could answer, check that answer, exception and sound evidence are still reachable. The original decides any difference; do not keep earlier errors. Limit the comparison where sources are inaccessible or have changed. The handover names gains and losses separately; a critical false statement, a silently lost exception or an unwarranted `full` blocks acceptance even with a clean `lint`.
+
 ## Finish the topic block
 
-Historical notes stay; only superseded claims become deprecated. Keep the human-curated part of the root `index.md` pointing at current maintained pages, each with a one-line description of the questions it answers.
+Historical notes stay; only superseded claims become deprecated. In a new bundle, give the root `index.md` an entry by tasks and terms, including the terms of the search languages, pointing at current maintained pages, each with a one-line description of the questions it answers, not of volatile answers such as limits or values. In an existing bundle, keep owner-written index text unchanged unless the owner explicitly approves a change; otherwise report the navigation gap, any copied rule found there and the proposed link. Never edit the generated block by hand. A proposed link is not an existing reader path.
 
 Legitimate deferrals: explicit capture-only scope, insufficient evidence, an unresolved contradiction. Simply not calling `page` is not integration.

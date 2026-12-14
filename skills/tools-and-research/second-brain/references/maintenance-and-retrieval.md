@@ -50,6 +50,8 @@ Git owns branches, review and merge. The lock protects one checkout, not separat
 
 ## Structural checks are not compilation
 
+Start with `sb.py --vault knowledge doctor` to decide what an existing checkout needs. It reads Markdown and the local index without locking, writing or following original addresses. Exit 1 means technical work or owner clarification is needed; hints alone exit 0. Request authorization for `index` on drift. A legacy chain or an interrupted repair calls for `repair` ([below](#migrate-legacy-chains-with-repair)). Matching hashes suggest candidates, not identity. Ask the owner about unmatched paths or ambiguous versions. Page-level evidence and missing integration need host review, not a mechanical migration. Propose a separate rebuild only for systematic gaps. This check excludes `personal/` and does not replace `lint --share`.
+
 ```bash
 uv run <skill-dir>/scripts/sb.py --vault knowledge lint      # exits 1 on structural defects
 uv run <skill-dir>/scripts/sb.py --vault knowledge orphans   # missing inbound links, not a demand for new ones
@@ -62,6 +64,23 @@ None of these judge readability, source support or integration. A read-only requ
 
 Content maintenance: look for unsupported claims, unintegrated sources, disagreements and outdated syntheses; recheck `lint`'s expired paths and changeable facts against evidence, and check whether a decision's *Revisit when* condition has occurred. Missing evidence does not prove a claim false. Propose before writing when the exploration contract requires approval.
 
+## Migrate legacy chains with repair
+
+Captures without a source ID that share a local address (a legacy chain) stay byte-identical; `repair` gives each version an identical portable twin and switches citations version by version. Only with the owner's authorization:
+
+```bash
+uv run <skill-dir>/scripts/sb.py --vault knowledge repair                                   # dry run per chain
+uv run <skill-dir>/scripts/sb.py --vault knowledge repair --write-mapping ~/private/map.jsonl
+uv run <skill-dir>/scripts/sb.py --vault knowledge repair --mapping ~/private/map.jsonl     # confirmed plan
+uv run <skill-dir>/scripts/sb.py --vault knowledge repair --mapping ~/private/map.jsonl --apply
+```
+
+1. **Dry run.** Both preview forms change nothing. They list each chain's versions, new or reused twins, the files and log entries that would switch, open questions and blockers, without local paths.
+2. **Mapping.** `--write-mapping` creates a new file outside the bundle (never over an existing file or symlink); it holds local addresses, so keep it out of Git. The owner fills `source_id`, checks the suggested `repo:` address and its evidence, assigns the version for every listed citation and sets `confirmed: true` ([format](formats.md#repair-mapping)). Never derive an ID from a name, path or hash. Unconfirmed chains stay open.
+3. **Apply.** Under the bundle lock the whole plan is checked again. Any blocker — a one-byte text difference to an existing twin, a partial or reordered chain, a stale mapping, an invalid ID or address, an unassigned citation — stops before the first write without printing values. Otherwise it backs up the affected files and generated indexes under `.history/sb-repair/<job>/`, writes all twins, switches exactly the planned links, sources and log entries, adds one `Repair` log entry, rebuilds the index and checks the result. Switched pages lose their verification as with `page`. A second run with nothing pending writes nothing.
+4. **Interruption.** `doctor` reports an interrupted job. Rerun the same command with the same mapping: finished steps are recognized from the backups and expected hashes, never duplicated. A file someone changed in between stops the job; resolve it with the owner.
+5. **Keep and share.** `.history/sb-repair/` is the private record that hides replaced legacy captures from default search and navigation and lets `graph impact` walk from a twin to its legacy capture; keep it with the local history. Stage only team files: pages, notes, log, indexes, twins and their released originals — never legacy captures, purely private day folders, the mapping, `.history/`, `_raw/` or the database. Then `lint --share`; a clean second checkout needs only `index`. The CLI never stages, commits or repairs a share candidate for you.
+
 ## Find the passage and trace a change
 
 ```bash
@@ -71,6 +90,15 @@ uv run <skill-dir>/scripts/sb.py --vault knowledge graph contradictions
 ```
 
 Open the passage instead of the whole capture; quote it untranslated. A `partial word` hit is a lead, not a match: read it before citing. After a source changes, `graph impact` on the new capture lists the pages and playbooks resting on it or on an older version, each with its reason; recheck them against the new text, then revise or defer. It is not a SQL or foreign-key check, and navigation links are never impacts ([formats](formats.md#relations)).
+
+## Check reader paths
+
+After a full build or content update, before handover. Before searching, pick from the sources questions with expected answer, decisive restriction and evidence: a precise term, a synonym in another search language, a natural task, an exception and one question the sources cannot answer.
+
+1. Without knowing file names, run `search --passages -n 3` and also start from the root index. Read the first useful passage in context and rate it as direct answer, signpost or miss; note its rank and the links still needed. A keyword hit without the answer is no evidence. For the unanswerable question only an explicit knowledge limit counts.
+2. When the answer does not appear directly, a clearly labeled path must lead from an entry point through at most one more maintained page to it; then the reader may open the capture for evidence. Unanswerable questions stay open. Fix gaps through structure, headings, aliases and links, not artificial keyword lists.
+3. For a playbook resting on a reference, check both paths separately: `graph impact <capture>` must reach the reference and the playbook from the authoritative source, and `graph impact <reference>` the playbook. A direct evidence link in the playbook does not replace the second check. A page linked only for navigation must appear in neither result.
+4. Match declared conflicts with `graph contradictions`: each contradiction the text calls open needs a `contradicts` relation from its owning page to the opposing position; read both passages. An empty result despite declared conflicts fails the check; never fill a target count. `eval` below ranks pages; it does not replace this check.
 
 ## Evaluate real retrieval questions
 

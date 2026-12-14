@@ -19,6 +19,12 @@ _Avoid_: aktuelle Datei.
 **Capture**: Eine datierte Aufnahme dessen, was eine Quelle in einer bestimmten Fassung aussagt. Sie kann eine vollständige Lesefassung oder ein ausgewiesener Auszug sein.
 _Avoid_: Original, Wissensseite.
 
+**Altkette**: Über dieselbe lokale Adresse verbundene Captures ohne Quellen-ID.
+_Avoid_: jedes ältere Wiki.
+
+**Zwilling**: Das portable Gegenstück eines bestimmten Alt-Captures mit derselben Originalfassung, demselben Lesetext, Umfang und Projektbezug.
+_Avoid_: jüngste Fassung, bloß ähnlicher Capture.
+
 **Belegstelle**: Der in einem bestimmten Capture wiederauffindbare Teil, auf den sich eine Aussage stützt; technisch ein Link auf den Capture mit eindeutigem Überschrift-Anker.
 _Avoid_: bloßer Verweis auf die Quelle.
 

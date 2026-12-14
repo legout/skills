@@ -80,3 +80,26 @@ A page or note may end its claims with a typed relations section; plain links st
 ## Aliases
 
 `aliases: ["bill of materials", "BOM"]` on a maintained page. Indexed for search; set with `page --alias`, kept when omitted, replaced when given, cleared with `--alias ''`.
+
+## Repair mapping
+
+Private JSON Lines written by `repair --write-mapping`, one line per legacy chain, kept outside the bundle and Git:
+
+```json
+{"legacy_address": "file:///home/me/docs/rules.pdf",
+ "versions": [{"path": "sources/2026-01-02/rules.md", "sha256": "<file hash>", "source_version": "", "target": ""}],
+ "source_id": "", "address": "repo:docs/rules.pdf", "address_evidence": "latest-original-matches",
+ "accept_address_mismatch": false, "confirmed": false,
+ "citations": [{"file": "notes/2026-01-03/loose.md", "version": ""}]}
+```
+
+- `versions`: the chain oldest first with each capture's current file hash; a different list or hash makes the mapping stale. `source_version` is the external version per capture. `target` names an existing portable capture to reuse as the exact twin; leave it empty for a new twin.
+- `source_id` and `address` follow the [source ID](#source-id) and [portable address](#portable-source-address) rules. `address` is only a suggestion for a unique `repo:` path match; `address_evidence` compares it with the latest original hash (`latest-original-matches`, `latest-original-differs`, `missing`, `not-checkable`). Anything but a match needs `accept_address_mismatch: true` after the owner clarified it.
+- `citations`: files whose local source cannot be tied to one version of a multi-version chain; set `version` to the legacy capture path that file rests on. A citation link to a version keeps that version.
+- Only `confirmed: true` lines count.
+
+A reused twin must have the same source ID, address, external version, original and text hash, scope and origin projects, in the same version order. A new twin is written as `capture --source-id` would, with the legacy text byte for byte; its `## Previous capture` points only at the previous twin.
+
+## Repair record
+
+`.history/sb-repair/<job>/job.md`, private Markdown: `state` (`started`, `switched`, `complete`), time, day, mapping hash, a pairs table (legacy capture, twin, source ID, text hash, twin hash, `new` or `reused`) and a files table (path, hash before, hash after). `backup/` holds the prior bytes. Readers trust a pair only while the record is `switched` or `complete` and both captures still carry the recorded identity; a missing or damaged record is never guessed around. With it, replaced legacy captures carry the search status `replaced` (hidden like `deprecated`, shown with `--all`), leave generated navigation, and `graph impact` adds twin `-supersedes->` legacy capture.

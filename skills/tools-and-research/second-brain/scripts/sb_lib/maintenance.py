@@ -3,33 +3,30 @@
 from __future__ import annotations
 
 import datetime as dt
-from itertools import combinations
 import os
-import re
 import posixpath
+import re
 import sqlite3
 import subprocess
 import sys
 import urllib.parse
+from itertools import combinations
 from pathlib import Path
+
 from .common import (
+    EMPTY_FRAGMENT,
     EXTERNAL_SCHEME_RE,
     FTS_COLUMNS,
     LINK_RE,
-    _frontmatter_fields,
-    strip_capture_tail,
     PAGE_FOLDERS,
+    PASSAGE_COLUMNS,
     VALID_STATUS,
     WIKILINK_RE,
-    PASSAGE_COLUMNS,
-    EMPTY_FRAGMENT,
     _capture_fields,
+    _frontmatter_fields,
     capture_anchors,
-    previous_capture_link,
-    superseded_by_link,
-    fts_layout,
-    passage_layout,
     db_path,
+    fts_layout,
     is_personal,
     markdown_outside_code,
     md_link_targets,
@@ -37,13 +34,22 @@ from .common import (
     note_files,
     parse_instant,
     parse_note,
+    passage_layout,
+    passage_rows,
+    previous_capture_link,
+    replaced_captures,
     resolve_link,
+    strip_capture_tail,
+    superseded_by_link,
 )
 from .index import (
     cmd_index,
     index_catalog,
+    index_rows,
     render_index,
+    replaced_only_indexes,
 )
+
 
 def iter_concepts(vault: Path):
     for p in note_files(vault):
@@ -120,8 +126,9 @@ def inbound_targets(vault: Path) -> tuple[set[str], set[str]]:
 def uncited_captures(vault: Path) -> list[Path]:
     """Captures that no note or page links: a capture is not integration."""
     _, cited = inbound_targets(vault)
+    replaced = replaced_captures(vault)  # Its twin carries the citations now.
     return [p for p in note_files(vault) if not is_personal(vault, p) and is_capture(vault, p)
-            and os.path.realpath(p) not in cited]
+            and os.path.realpath(p) not in cited and p.relative_to(vault).as_posix() not in replaced]
 
 def successor_map(vault: Path) -> dict[str, str]:
     """realpath -> realpath of what replaces it: a later snapshot or a superseding note.
@@ -152,7 +159,9 @@ def successor_map(vault: Path) -> dict[str, str]:
 def superseded_evidence(vault: Path) -> list[tuple[str, str, str]]:
     """Maintained pages citing evidence that a newer snapshot or note replaces without citing the newer one."""
     successors = successor_map(vault)
-    if not successors:
+    replaced = {os.path.realpath(vault / old): os.path.realpath(vault / new)
+                for old, new in replaced_captures(vault).items()}
+    if not successors and not replaced:
         return []
     folders = {folder.casefold() for folder in PAGE_FOLDERS.values()}
     findings = []
@@ -165,6 +174,10 @@ def superseded_evidence(vault: Path) -> list[tuple[str, str, str]]:
             if resolved.is_relative_to(vault):
                 targets.add(os.path.realpath(resolved))
         for target in sorted(targets):
+            if target in replaced:  # A remaining legacy citation: its own twin is current.
+                findings.append((p.relative_to(vault).as_posix(), os.path.relpath(target, vault),
+                                 os.path.relpath(replaced[target], vault)))
+                continue
             current, seen = target, set()
             while current in successors and current not in seen:  # stop on a hand-made cycle
                 seen.add(current)
@@ -178,30 +191,54 @@ def index_drift(vault: Path, catalog: dict[Path, list[dict]]) -> list[Path]:
     return [directory / "index.md" for directory in catalog
             if not (directory / "index.md").exists()
             or (directory / "index.md").read_text(encoding="utf-8", errors="replace")
-            != render_index(vault, directory, catalog)]
+            != render_index(vault, directory, catalog)] + [
+        directory / "index.md" for directory in replaced_only_indexes(vault, catalog)
+        if (directory / "index.md").read_text(encoding="utf-8", errors="replace")
+        != render_index(vault, directory, {**catalog, directory: []})]
 
-def fts_drift(vault: Path) -> bool:
+def trigram_drift(con: sqlite3.Connection) -> bool:
+    """The optional fallback must match public passages by rowid, not just by count."""
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='passages_trigram'").fetchone():
+        return False
+    try:
+        return con.execute(
+            "SELECT 1 FROM passages p LEFT JOIN passages_trigram t ON t.rowid = p.rowid "
+            "WHERE p.path NOT GLOB 'personal/*' AND (t.rowid IS NULL OR t.heading IS NOT p.heading "
+            "OR t.body IS NOT p.body OR t.aliases IS NOT p.aliases) LIMIT 1"
+        ).fetchone() is not None
+    except sqlite3.OperationalError as exc:
+        # A checkout created with a newer SQLite still supports exact searches.
+        if "no such tokenizer: trigram" in str(exc):
+            return False
+        raise
+
+
+def fts_drift(vault: Path, public_rows: list[dict] | None = None) -> bool:
     db = db_path(vault)
-    if not db.exists():
+    if not db.is_file():
         return True
     columns = FTS_COLUMNS
+    # doctor reads the atomically replaced index without creating a journal, WAL or lock.
+    public = public_rows is not None
     try:
-        con = sqlite3.connect(db)
+        con = sqlite3.connect(db.as_uri() + "?mode=ro&immutable=1", uri=True) if public else sqlite3.connect(db)
         try:
             if fts_layout(con) != FTS_COLUMNS or passage_layout(con) != PASSAGE_COLUMNS:
                 return True  # An older layout, e.g. without passages, needs a rebuild.
-            indexed = {row[0]: tuple(row[1:]) for row in con.execute(
-                "SELECT " + ", ".join(columns) + " FROM notes"
+            indexed = {row[0]: row[1:] for row in con.execute(
+                "SELECT * FROM notes WHERE ? OR path NOT GLOB 'personal/*'", (not public,)
             )}
+            if public_rows is not None:
+                rows = sorted(public_rows, key=lambda row: Path(row["path"]))
+                passages = con.execute("SELECT * FROM passages WHERE path NOT GLOB 'personal/*' ORDER BY rowid")
+                if list(passages) != passage_rows(vault, rows) or trigram_drift(con):
+                    return True
         finally:
             con.close()
     except sqlite3.DatabaseError:
         return True
-    current = {}
-    for path in note_files(vault):  # Same set index writes, personal/ included.
-        note = parse_note(path, vault)
-        current[note["path"]] = tuple(note[column] for column in columns[1:])
-    return indexed != current
+    notes = public_rows if public_rows is not None else index_rows(vault)
+    return indexed != {note["path"]: tuple(note[c] for c in columns[1:]) for note in notes}
 
 def cmd_lint(vault: Path, fix: bool) -> int:
     vault = vault.resolve()

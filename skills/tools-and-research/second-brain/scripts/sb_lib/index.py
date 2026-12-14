@@ -33,6 +33,7 @@ from .common import (
     note_files,
     parse_instant,
     parse_note,
+    replaced_captures,
 )
 
 PASSAGE_INSERT = ("INSERT INTO passages(rowid, path, anchor, kind, status, heading, body, aliases) "
@@ -41,26 +42,28 @@ TRIGRAM_INSERT = "INSERT INTO passages_trigram(rowid, heading, body, aliases) VA
 # Bound parameters only; the statements below are complete literals.
 PASSAGE_SEARCH = (
     "SELECT p.rowid, p.path, p.anchor, p.kind, p.heading, snippet(passages, 5, '>>', '<<', '…', 16)"
-    " FROM passages p WHERE passages MATCH ? AND (? OR p.status != 'deprecated')"
+    " FROM passages p WHERE passages MATCH ? AND (? OR p.status NOT IN ('deprecated', 'replaced'))"
     " AND (? OR p.path NOT LIKE 'personal/%') ORDER BY rank")
 PASSAGE_EXISTS = (
-    "SELECT 1 FROM passages p WHERE passages MATCH ? AND (? OR p.status != 'deprecated')"
+    "SELECT 1 FROM passages p WHERE passages MATCH ? AND (? OR p.status NOT IN ('deprecated', 'replaced'))"
     " AND (? OR p.path NOT LIKE 'personal/%') LIMIT 1")
 TRIGRAM_SEARCH = (
     "SELECT p.rowid, p.path, p.anchor, p.kind, p.heading, snippet(passages_trigram, 1, '>>', '<<', '…', 16)"
     " FROM passages_trigram JOIN passages p ON p.rowid = passages_trigram.rowid"
-    " WHERE passages_trigram MATCH ? AND (? OR p.status != 'deprecated')"
+    " WHERE passages_trigram MATCH ? AND (? OR p.status NOT IN ('deprecated', 'replaced'))"
     " AND (? OR p.path NOT LIKE 'personal/%') ORDER BY passages_trigram.rank")
 
-def index_catalog(vault: Path) -> dict[Path, list[dict]]:
+def index_catalog(vault: Path, files: list[Path] | None = None) -> dict[Path, list[dict]]:
     """Group knowledge notes by the directory whose generated index lists them.
 
     personal/ is owner territory: its notes are searchable on request but get no
     generated navigation, so the CLI never writes there.
     """
     catalog = {vault: [], **{vault / name: [] for name in ("notes", "sources", *PAGE_FOLDERS.values())}}
-    for note in note_files(vault):
-        if is_personal(vault, note):
+    # A legacy capture a repair replaced leaves navigation, and so may its whole day folder.
+    replaced = replaced_captures(vault)
+    for note in files if files is not None else note_files(vault):
+        if is_personal(vault, note) or note.relative_to(vault).as_posix() in replaced:
             continue
         catalog.setdefault(note.parent, []).append(parse_note(note, vault))
         directory = note.parent
@@ -70,9 +73,25 @@ def index_catalog(vault: Path) -> dict[Path, list[dict]]:
     return dict(sorted(catalog.items(), key=lambda item:
                        (len(item[0].relative_to(vault).parts), item[0].as_posix())))
 
-def index_rows(vault: Path) -> list[dict]:
-    """Every searchable note, personal ones included; search filters them by default."""
-    return [parse_note(note, vault) for note in note_files(vault)]
+def replaced_only_indexes(vault: Path, catalog: dict[Path, list[dict]]) -> list[Path]:
+    """Folders that left navigation because a repair replaced all their captures but still have a
+    generated index. A rebuild empties its generated block and keeps its human text; no parent
+    links it, and a team checkout without the private record has none of them."""
+    folders = {(vault / rel).parent for rel in replaced_captures(vault)}
+    return sorted(d for d in folders if d not in catalog and (d / "index.md").is_file()
+                  and not (d / "index.md").is_symlink())
+
+def index_rows(vault: Path, files: list[Path] | None = None) -> list[dict]:
+    """Every searchable note, personal ones included; search filters them by default.
+
+    A legacy capture a repair replaced stays searchable with status `replaced`, so default
+    searches hide it like a deprecated note and `--all` shows it."""
+    replaced = replaced_captures(vault)
+    rows = [parse_note(note, vault) for note in (note_files(vault) if files is None else files)]
+    for row in rows:
+        if row["path"] in replaced:
+            row["status"] = "replaced"
+    return rows
 
 def fts_query(query: str, raw: bool) -> str:
     """Plain terms become quoted phrases joined by OR, so punctuation never breaks a search."""
@@ -135,6 +154,9 @@ def cmd_index(vault: Path) -> int:
     untyped = [r["path"] for r in rows if not r["type"] and not r["path"].startswith("personal/")]
     indexes = [(directory / "index.md", render_index(vault, directory, catalog))
                for directory in catalog]
+    # Rendered with an empty entry of its own, so the parents' folder lists stay without it.
+    indexes += [(directory / "index.md", render_index(vault, directory, {**catalog, directory: []}))
+                for directory in replaced_only_indexes(vault, catalog)]
     for path, text in indexes:
         if not path.exists() or path.read_text(encoding="utf-8", errors="replace") != text:
             atomic_write_text(path, text)
@@ -177,7 +199,7 @@ def ranked_rows(con: sqlite3.Connection, query: str, limit: int, show_all: bool,
     return con.execute(
         "SELECT path, title, type, tags, status, stale_after, verified,"
         " snippet(notes, 7, '>>', '<<', '…', 12)"
-        " FROM notes WHERE notes MATCH ? AND (? OR status != 'deprecated')"
+        " FROM notes WHERE notes MATCH ? AND (? OR status NOT IN ('deprecated', 'replaced'))"
         " AND (? OR path NOT LIKE 'personal/%') ORDER BY rank LIMIT ?",
         (query, show_all, personal, limit),
     ).fetchall()
@@ -330,11 +352,11 @@ def cmd_search(vault: Path, query: str, limit: int, show_all: bool,
         extra = ""
         if not show_all:
             hidden = con.execute(
-                "SELECT count(*) FROM notes WHERE notes MATCH ? AND status = 'deprecated'"
+                "SELECT count(*) FROM notes WHERE notes MATCH ? AND status IN ('deprecated', 'replaced')"
                 " AND (? OR path NOT LIKE 'personal/%')", (match, personal),
             ).fetchone()[0]
             if hidden:
-                extra = f" ({hidden} deprecated entries hidden; use --all to show them)"
+                extra = f" ({hidden} deprecated entries hidden; use --all to show them)"  # Replaced captures count too.
         con.close()
         print(f"[sb] No matches for {query!r}.{extra}")
         newer = [p for p in note_files(vault) if p.stat().st_mtime_ns > db.stat().st_mtime_ns]

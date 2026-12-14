@@ -20,6 +20,7 @@ from sb_lib.common import (
     vault_lock,
     vault_root,
 )
+from sb_lib.doctor import cmd_doctor
 from sb_lib.graph import cmd_graph
 from sb_lib.index import (
     cmd_eval,
@@ -32,6 +33,7 @@ from sb_lib.maintenance import (
     cmd_orphans,
     cmd_share,
 )
+from sb_lib.repair import cmd_repair
 from sb_lib.selftest import cmd_selftest
 from sb_lib.write import (
     cmd_add,
@@ -133,6 +135,14 @@ def main() -> int:
     ap_v.add_argument("path", help="bundle-relative concept path")
     ap_v.add_argument("--by", required=True,
                       help="reviewer actor: human:<id> only after a real human review, else agent:<id>")
+    sub.add_parser("doctor", help="read-only diagnosis of index drift, local sources and integration gaps")
+    ap_repair = sub.add_parser("repair", help="plan the confirmed migration of legacy chains to portable twins; "
+                                              "writes only with --mapping and --apply")
+    ap_repair.add_argument("--mapping", help="owner-confirmed private JSON Lines mapping (outside the bundle)")
+    ap_repair.add_argument("--write-mapping", help="create a new private mapping template outside the bundle")
+    ap_repair.add_argument("--apply", action="store_true",
+                           help="with --mapping: back up, write twins, switch links and log under the lock")
+    ap_repair.add_argument("--project-root", help="root for repo: addresses (default: the bundle's parent)")
     ap_lint = sub.add_parser("lint", help="broken links and OKF/health report; exits 1 on structural defects")
     ap_lint.add_argument("--fix", action="store_true", help="rebuild generated indexes and FTS only")
     ap_lint.add_argument("--share", action="store_true",
@@ -162,7 +172,16 @@ def main() -> int:
                             help="ISO date/time after which the claim needs rechecking")
     args = ap.parse_args()
 
-    vault = Path(args.vault).expanduser() if args.vault else vault_root()
+    try:
+        vault = Path(args.vault).expanduser() if args.vault else vault_root()
+        if args.cmd == "doctor":
+            if not is_bundle(vault):
+                sys.exit("[sb] doctor: no bundle here; check --vault")
+            return cmd_doctor(vault)
+    except (OSError, RuntimeError, ValueError):
+        if args.cmd == "doctor":
+            sys.exit("[sb] doctor: cannot open bundle; check --vault and permissions")
+        raise
     if args.cmd == "selftest":
         if args.vault:
             sys.exit("[sb] selftest uses temporary bundles; drop --vault")
@@ -187,6 +206,7 @@ def main() -> int:
         "graph": lambda: cmd_graph(vault, args.action, args.paths),
         "dedup": lambda: cmd_dedup(vault, args.threshold),
         "retract": lambda: cmd_retract(vault, args.retract_value, args.apply),
+        "repair": lambda: cmd_repair(vault, args.mapping, args.write_mapping, args.apply, args.project_root),
     }[args.cmd]
     if getattr(args, "body_file", None) is not None:
         # Read input before taking the lock so a slow stdin cannot block other sessions.
@@ -195,6 +215,11 @@ def main() -> int:
         args.retract_value = read_retract_value()  # Same reason: read stdin before the lock.
     if args.cmd == "lint" and (args.share and args.fix or args.project_root and not args.share):
         sys.exit("[sb] lint: --share is read-only (no --fix); --project-root needs --share")
+    if args.cmd == "repair" and (args.apply and not args.mapping or args.apply and args.write_mapping):
+        sys.exit("[sb] repair: --apply needs --mapping and cannot be combined with --write-mapping")
+    if args.cmd == "repair" and args.apply:
+        with vault_lock(vault):
+            return handler()
     try:
         if args.cmd == "capture":
             portable_preflight(vault, args)  # A refused source must not create even the lock file.

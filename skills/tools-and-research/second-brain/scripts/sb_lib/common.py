@@ -215,13 +215,15 @@ def _verified_field(fields: dict[str, str], meta: str) -> str:
 def is_personal(vault: Path, path: Path) -> bool:
     return path.relative_to(vault).parts[:1] == ("personal",)
 
-def note_files(vault: Path) -> list[Path]:
+def note_files(vault: Path, *, personal: bool = True) -> list[Path]:
     # Archives, history and editor/config dot-directories stay outside knowledge indexes.
     files = []
     for directory, dirs, names in os.walk(vault):
         here = Path(directory)
         dirs[:] = [name for name in dirs if not name.startswith(".")
                    and not (here == vault and name in ("_raw", "raw"))]
+        if not personal and here == vault and "personal" in dirs:
+            dirs.remove("personal")
         # Owner files in personal/ may be called log.md; only index.md is navigation there.
         reserved = ({"index.md"} if is_personal(vault, here)
                     else {"index.md", "log.md"} | ({"schema.md"} if here == vault else set()))
@@ -473,6 +475,10 @@ def write_log(vault: Path, label: str, message: str) -> None:
     if not log.exists():
         log.write_text("# Update Log\n", encoding="utf-8")
     text = log.read_text(encoding="utf-8")
+    log.write_text(log_with_entry(text, label, message, dt.date.today().isoformat()), encoding="utf-8")
+
+def log_with_entry(text: str, label: str, message: str, today: str) -> str:
+    """The log text with one entry added under today's group."""
     # Owner frontmatter and preamble stay as they are; entries go below the first H1.
     front = re.match(r"^---\s*\n.*?\n---\s*\n", text, re.S)
     head_end = front.end() if front else 0
@@ -482,7 +488,6 @@ def write_log(vault: Path, label: str, message: str) -> None:
         insert_at = head_end + len("# Update Log\n")
     else:
         insert_at = heading.end()
-    today = dt.date.today().isoformat()
     line = f"* **{label}**: {message}"
     head, body = text[:insert_at], text[insert_at:]
     if re.search(rf"^## {today}\n", body, re.M):
@@ -490,8 +495,112 @@ def write_log(vault: Path, label: str, message: str) -> None:
         body = re.sub(rf"^## {today}\n", lambda _: f"## {today}\n{line}\n", body, count=1, flags=re.M)
     else:
         body = f"\n## {today}\n{line}\n" + body
-    text = head + body
-    log.write_text(text, encoding="utf-8")
+    return head + body
+
+# Private record of `repair` jobs (spec 0008 D3.1): backups, expected results and the
+# legacy -> twin pairs. Never shared; readers only trust verified pairs of switched jobs.
+REPAIR_DIR = Path(".history") / "sb-repair"
+REPAIR_STATES = ("started", "switched", "complete")
+PAIR_ROW_RE = re.compile(r"^\| `([^`|]+)` \| `([^`|]+)` \| ([a-z0-9._-]+) \| ([0-9a-f]{64}) \| ([0-9a-f]{64}) \| (new|reused) \|$")
+# `absent`: the file did not exist before the job (only a missing log.md, which repair creates).
+FILE_ROW_RE = re.compile(r"^\| `([^`|]+)` \| ([0-9a-f]{64}|absent) \| ([0-9a-f]{64}) \|$")
+
+def repair_jobs(vault: Path) -> list[dict]:
+    """Recorded repair jobs, oldest first. A folder without job.md never started changing content.
+
+    A record with an unknown state or a table row that does not parse is `damaged`: readers never
+    guess around it."""
+    base = vault / REPAIR_DIR
+    if not base.is_dir() or base.is_symlink():
+        return []
+    jobs = []
+    for folder in sorted(base.iterdir()):
+        record = folder / "job.md"
+        if folder.is_symlink() or not record.is_file() or record.is_symlink():
+            continue
+        lines = record.read_text(encoding="utf-8", errors="replace").splitlines()
+        field = {m.group(1): m.group(2) for m in (re.fullmatch(r"- (\w+): (\S+)", line) for line in lines) if m}
+        state = field.get("state")
+        rows = [line for line in lines if line.startswith("| `")]
+        pairs = [m.groups() for m in map(PAIR_ROW_RE.fullmatch, rows) if m]
+        files = [m.groups() for m in map(FILE_ROW_RE.fullmatch, rows) if m]
+        jobs.append({
+            "id": folder.name, "dir": folder, "record": record,
+            "state": state if state in REPAIR_STATES and len(pairs) + len(files) == len(rows) else "damaged",
+            "at": field.get("at", ""), "mapping": field.get("mapping", ""), "day": field.get("day", ""),
+            "pairs": pairs, "files": files,
+        })
+    return jobs
+
+# `verify` rewrites the frontmatter without the blank line after it; the captured text is unchanged.
+CAPTURE_TEXT_RE = re.compile(r"---\n(.*?\n)---\n\n?# ([^\r\n]+)\n\n", re.S)
+
+def verified_text(data: bytes) -> tuple[str, str] | None:
+    """(title, captured text) when a capture's stored bytes still hash to their content_sha256.
+
+    Read exactly as `capture` wrote it, line endings and final newline included."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    match = CAPTURE_TEXT_RE.match(text)
+    tail = text.rfind("\n\n## Original\n\n")
+    if not match or tail < match.end():
+        return None
+    body = text[match.end():tail]
+    if hashlib.sha256(body.encode("utf-8")).hexdigest() != _frontmatter_fields(
+            match.group(1).splitlines()).get("content_sha256"):
+        return None
+    return match.group(2), body
+
+def twin_digest(data: bytes) -> str:
+    """SHA-256 of a twin as `repair` wrote it: a later `verify` entry (and the blank line it may
+    leave in the frontmatter) is review state, not a change of the capture."""
+    match = re.match(rb"---\n(.*?)\n---\n", data, re.S)
+    if match:
+        kept, skipping = [], False
+        for line in match.group(1).split(b"\n"):
+            if line.startswith(b"verified:"):
+                skipping = True
+                continue
+            if skipping and line[:1] in (b" ", b"\t"):
+                continue
+            skipping = False
+            if line.strip():
+                kept.append(line)
+        # verify moves the blank line after the frontmatter into it; compare without it.
+        data = b"---\n" + b"\n".join(kept) + b"\n---\n" + data[match.end():].lstrip(b"\n")
+    return hashlib.sha256(data).hexdigest()
+
+def repair_pair_valid(vault: Path, legacy: str, twin: str, source_id: str, content: str, twin_sha: str) -> bool:
+    """Both captures are regular files in the bundle whose actual text still has the recorded hash,
+    and the twin still has the bytes repair recorded (apart from verification)."""
+    data = {}
+    for rel in (legacy, twin):
+        path = vault / rel
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(vault):
+            return False
+        data[rel] = path.read_bytes()
+    old, new = verified_text(data[legacy]), verified_text(data[twin])
+    if old is None or new is None or old[1] != new[1] or hashlib.sha256(old[1].encode("utf-8")).hexdigest() != content:
+        return False
+    return (not _capture_fields(vault / legacy).get("source_id")
+            and _capture_fields(vault / twin).get("source_id") == source_id and twin_digest(data[twin]) == twin_sha)
+
+def damaged_repairs(vault: Path) -> list[dict]:
+    """Switched or complete jobs with a pair that no longer matches its record."""
+    vault = vault.resolve()
+    return [job for job in repair_jobs(vault) if job["state"] in ("switched", "complete")
+            and not all(repair_pair_valid(vault, a, b, c, d, e) for a, b, c, d, e, _ in job["pairs"])]
+
+def replaced_captures(vault: Path) -> dict[str, str]:
+    """Legacy capture -> portable twin (bundle-relative) of switched jobs whose every pair still verifies.
+
+    A damaged job hides nothing and supersedes nothing; doctor reports it to the owner."""
+    vault = vault.resolve()
+    damaged = {job["id"] for job in damaged_repairs(vault)}
+    return {legacy: twin for job in repair_jobs(vault) if job["state"] in ("switched", "complete")
+            and job["id"] not in damaged for legacy, twin, *_ in job["pairs"]}
 
 DEFAULT_SCHEMA = """# Wiki schema
 

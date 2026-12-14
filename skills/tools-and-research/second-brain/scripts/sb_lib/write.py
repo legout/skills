@@ -125,6 +125,20 @@ def create_exclusive(vault: Path, folder: str, title: str, text: str) -> Path:
         except FileExistsError:
             continue
 
+def source_resource_lines(lines: list[str]) -> list[int]:
+    """Indexes of the `- { resource: ... }` items directly in the top-level `sources:` list.
+
+    Lines inside another field (an owner's literal block, say) only look like resources."""
+    found, inside = [], False
+    for i, line in enumerate(lines):
+        if re.match(r"^\s*#", line):
+            continue  # A comment line, even unindented, neither starts nor ends a field.
+        if re.match(r"^\S", line):
+            inside = re.match(r"^sources:[ \t]*(?:#.*)?$", line) is not None
+        elif inside and re.match(r"^\s+- \{ resource: \"(?:[^\"\\]|\\.)*\"", line):
+            found.append(i)
+    return found
+
 def evidence_set(text: str) -> tuple[set[str], set[str]]:
     """Read the related paths and source URIs a CLI-written page records.
 
@@ -133,8 +147,9 @@ def evidence_set(text: str) -> tuple[set[str], set[str]]:
     """
     header = re.match(r"^---\s*\n(.*?)\n---", text, re.S)
     lists = re.findall(r"^## Related\n\n((?:- .*\n?)+)", text, re.M)
-    sources = set(re.findall(r"^\s+- \{ resource: (\"(?:[^\"\\]|\\.)*\")",
-                             header.group(1) if header else "", re.M))
+    lines = (header.group(1) if header else "").split("\n")
+    sources = {m.group(1) for i in source_resource_lines(lines)
+               if (m := re.match(r"^\s+- \{ resource: (\"(?:[^\"\\]|\\.)*\")", lines[i]))}
     paths = set(re.findall(r"\]\(([^)]+)\)", lists[-1])) if lists else set()
     uris = set()
     for uri in sources:
@@ -414,6 +429,39 @@ def portable_preflight(vault: Path, args: argparse.Namespace) -> tuple[Path | No
     # The link keeps the repo: path as written, so it never follows a symlink's target.
     return repo_file, (root.resolve() / args.source[5:] if repo_file is not None else None)
 
+def capture_frontmatter(at: str, scope: str, address: str, body_hash: str, original_hash: str,
+                        source_id: str = "", version: str = "", origins: list[str] | tuple = ()) -> str:
+    """Frontmatter lines of a capture; shared by `capture` and the twins `repair` writes."""
+    frontmatter = (f'type: "source"\n'
+                   f'generated: {{ by: {ACTOR}, at: {at} }}\n'
+                   f'capture_scope: {json.dumps(scope)}\n'
+                   f'source_uri: {json.dumps(address, ensure_ascii=False)}\n'
+                   f'content_sha256: {body_hash}\n'
+                   f'original_sha256: {original_hash}\n'
+                   f'sources:\n  - {{ resource: {json.dumps(address, ensure_ascii=False)} }}\n')
+    if source_id:
+        frontmatter += (f"source_id: {json.dumps(source_id)}\n"
+                        f"source_address: {json.dumps(address, ensure_ascii=False)}\n")
+        if version:
+            frontmatter += f"source_version: {json.dumps(version)}\n"
+    if origins:
+        frontmatter += f"origin_projects: {json.dumps(list(origins))}\n"
+    return frontmatter
+
+def portable_original_link(snapshot: Path, address: str, version: str, repo_target: Path | None) -> str:
+    """A repo: file as a relative link; any other portable address as inert text."""
+    if repo_target is not None:
+        return markdown_link(snapshot, repo_target, address[5:])
+    # Backticks are refused, so the address stays inert text.
+    return f"Source address: `{address}`" + (f", version `{version}`" if version else "")
+
+def capture_document(frontmatter: str, title: str, body: str, original_links: list[str],
+                     previous_link: str | None) -> str:
+    sections = [f"# {title}", body, "## Original", "\n".join(original_links)]
+    if previous_link is not None:
+        sections.extend(("## Previous capture", f"- {previous_link}"))
+    return f"---\n{frontmatter}---\n\n" + "\n\n".join(sections) + "\n"
+
 def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
     """Keep supplied source text as an immutable, repeat-safe Markdown snapshot."""
     vault = vault.resolve()
@@ -493,29 +541,15 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
         if len(tied) > 1 and len(heads) == 1:
             previous = heads[0]
     snapshot = dated_path(vault, "sources", title, dt.date.today().isoformat())
-    if repo_link_target is not None:
-        link = markdown_link(snapshot, repo_link_target, args.source[5:])
-    elif source_id:  # Backticks are refused, so the address stays inert text.
-        link = f"Source address: `{args.source}`" + (f", version `{version}`" if version else "")
+    if source_id:
+        link = portable_original_link(snapshot, args.source, version, repo_link_target)
     else:
         try:
             link = source_link(vault, snapshot, args.source, 1)
         except ValueError as exc:
             sys.exit(f"[sb] capture: {exc}")
-    frontmatter = (f'type: "source"\n'
-                   f'generated: {{ by: {ACTOR}, at: {now_utc()} }}\n'
-                   f'capture_scope: {json.dumps(args.scope)}\n'
-                   f'source_uri: {json.dumps(args.source, ensure_ascii=False)}\n'
-                   f'content_sha256: {body_hash}\n'
-                   f'original_sha256: {original_hash}\n'
-                   f'sources:\n  - {{ resource: {json.dumps(args.source, ensure_ascii=False)} }}\n')
-    if source_id:
-        frontmatter += (f"source_id: {json.dumps(source_id)}\n"
-                        f"source_address: {json.dumps(args.source, ensure_ascii=False)}\n")
-        if version:
-            frontmatter += f"source_version: {json.dumps(version)}\n"
-    if origins:
-        frontmatter += f"origin_projects: {json.dumps(origins)}\n"
+    frontmatter = capture_frontmatter(now_utc(), args.scope, args.source, body_hash, original_hash,
+                                      source_id, version, origins)
     original_links = [f"- {link}"]
     if original is not None:
         if not source_id:  # A portable capture never records a local path.
@@ -533,14 +567,13 @@ def cmd_capture(vault: Path, args: argparse.Namespace) -> int:
             original_links.append(f"- {markdown_link(snapshot, archived_copy, 'Preserved original')}")
         elif not source_id and original.as_uri() != args.source:
             original_links.append(f"- {source_link(vault, snapshot, original.as_uri(), 2)}")
-    sections = [f"# {title}", body, "## Original", "\n".join(original_links)]
-    if previous is not None:
-        sections.extend(("## Previous capture", f"- {markdown_link(snapshot, previous, parse_note(previous, vault)['title'])}"))
+    previous_link = (markdown_link(snapshot, previous, parse_note(previous, vault)["title"])
+                     if previous is not None else None)
     snapshot.parent.mkdir(parents=True, exist_ok=True)
     try:
         # newline="" keeps the supplied line endings that content_sha256 covers.
         with snapshot.open("x", encoding="utf-8", newline="") as output:
-            output.write(f"---\n{frontmatter}---\n\n" + "\n\n".join(sections) + "\n")
+            output.write(capture_document(frontmatter, title, body, original_links, previous_link))
     except OSError as exc:
         sys.exit(f"[sb] capture: cannot create snapshot: {exc}")
     shown = f"`{args.source}`" if source_id else args.source  # A portable address stays inert text.

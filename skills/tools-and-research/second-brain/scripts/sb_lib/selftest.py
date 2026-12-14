@@ -375,6 +375,23 @@ def audit_checks() -> dict[str, bool]:
         allowed = run("page", "concept", "Stable page", "--body-file", "-", "--related", evidence_rel,
                       "--drop-evidence", "--expect-sha256", file_sha256(page), "--reason", "Withdrawn",
                       body="A stable claim.")
+        # Owner YAML comments on or inside the sources list do not hide recorded sources.
+        commented = {}
+        for name, before_list, inside_list in (("inline", "sources: # Owner comment", ""),
+                                                ("between", "sources:", "# Owner comment\n")):
+            assert run("page", "concept", f"Commented {name}", "--body-file", "-", "--source", "https://example.org/a",
+                       "--source", "https://example.org/b", body="Claim.").returncode == 0
+            target = vault / f"concepts/commented-{name}.md"
+            target.write_text(target.read_text(encoding="utf-8").replace(
+                'sources:\n  - { resource: "https://example.org/a" }\n',
+                f'{before_list}\n  - {{ resource: "https://example.org/a" }}\n{inside_list}', 1), encoding="utf-8")
+            original = target.read_bytes()
+            removal = run("page", "concept", f"Commented {name}", "--body-file", "-", "--source", "https://example.org/a",
+                          "--expect-sha256", file_sha256(target), "--reason", "Partial", body="Claim.")
+            commented[name] = (removal.returncode != 0 and "https://example.org/b" in removal.stderr
+                               and target.read_bytes() == original
+                               and (name != "between" or b"# Owner comment\n  - { resource:" in original))
+        refused &= all(commented.values())
         checks["page revisions keep status and require explicit evidence removal"] = (
             stable.returncode == kept.returncode == allowed.returncode == 0 and status_kept and refused
             and other_rel not in page.read_text(encoding="utf-8") and "https://example.org/s" not in page.read_text(encoding="utf-8"))
@@ -752,10 +769,572 @@ def coverage_checks() -> dict[str, bool]:
                 new.returncode == 0 and ref.returncode == 0
                 and f"superseded evidence: references/lookup.md cites {old_rel}; current is {new_rel}"
                 in superseded_note.stdout),
+            **doctor_checks(Path(td)),
+            **repair_checks(Path(td)),
             **citation_checks(Path(td)),
             **graph_checks(Path(td)),
             **share_checks(Path(td)),
         }
+
+
+def doctor_checks(root: Path) -> dict[str, bool]:
+    """D1: inspect an old checkout without changing it or exposing local sources."""
+    vault = root / "doctor"
+
+    def run(*args: str, body: str = "") -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(vault), *args],
+                              input=body, text=True, capture_output=True)
+
+    def snapshot():
+        return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in vault.rglob("*") if p.is_file()}
+
+    assert run("init").returncode == 0
+    original = root / "private-value.txt"
+    original.write_text("old", encoding="utf-8")
+    uri = original.as_uri()
+    other = root / "Müller Doc.pdf"
+    other.write_text("other", encoding="utf-8")
+    addresses = (uri, other.as_uri(), urllib.parse.unquote(other.as_uri()))
+    for i, address in enumerate(addresses):
+        assert run("capture", f"Rules {i}", "--source", address, "--body-file", "-", body="old").returncode == 0
+    assert run("add", "Observation", "--source", uri, "-b", "Note").returncode == 0
+    for i, address in enumerate((*addresses, uri)):
+        assert run("page", "concept", f"Result {i}", "--source", address, "--body-file", "-", body="Page").returncode == 0
+    db_path(vault).unlink()
+    (vault / ".sb.lock").unlink()
+    before = snapshot()
+    old = run("doctor")
+    untouched = snapshot() == before
+    assert run("capture", "Rules", "--source", uri, "--body-file", "-", body="new").returncode == 0
+    assert run("capture", "Copy", "--source", "repo:private-value.txt", "--source-id", "rules",
+               "--body-file", "-", body="old").returncode == 0
+    mixed = run("doctor")
+
+    vault = root / "portable"
+    assert run("init").returncode == 0
+    private = vault / "personal/owner.md"
+    private.write_text(f"[Private](<{uri}>)", encoding="utf-8")
+    assert run("capture", "Rules", "--source", "repo:private-value.txt", "--source-id", "rules",
+               "--body-file", "-", body="## Rule\n\nOne.").returncode == 0
+    capture = next((vault / "sources").glob("*/rules.md")).relative_to(vault).as_posix()
+    only = run("doctor")
+    assert run("add", "Mention", "--related", capture, "-b", "Note").returncode == 0
+    note = run("doctor")
+    assert run("page", "concept", "Result", "--related", capture, "--body-file", "-", body="Page").returncode == 0
+    private.unlink()  # A stale personal index entry is not a public diagnosis.
+    (vault / ".sb.lock").unlink()
+    indexed = snapshot()
+    broad = run("doctor")
+    unchanged = snapshot() == indexed
+    page = vault / "concepts/result.md"
+    page.write_text(page.read_text(encoding="utf-8") + f"\n[Rule](../{capture}#rule)\n", encoding="utf-8")
+    stale = run("doctor")
+    assert run("index").returncode == 0
+    clean = run("doctor")
+    db = db_path(vault)
+    con = sqlite3.connect(db)
+    trigram_ok = True
+    if has_trigram(con):
+        con.execute("DELETE FROM passages_trigram WHERE rowid IN (SELECT rowid FROM passages WHERE path=?)", (capture,))
+        con.commit()
+        damaged = run("doctor")
+        con.execute("DROP TABLE passages_trigram")
+        trigram_ok = damaged.returncode == 1 and "index:" in damaged.stdout and run("doctor").returncode == 0
+    con.execute("DROP TABLE passages")
+    con.close()
+    legacy = run("doctor")
+    db.write_bytes(b"not a database")
+    broken = run("doctor")
+    (vault / "notes/local.md").write_text(f'---\ntype: observation\nsource: "{uri}"\n---\n# Local\n', encoding="utf-8")
+    assert run("index").returncode == 0
+    unmatched = run("doctor")
+    return {
+        "doctor diagnoses missing index and local sources without writes or disclosure": (
+            old.returncode == 1 and "index" in old.stdout and "repair" in old.stdout
+            and old.stdout.count("legacy capture") == 3 and old.stdout.count("concepts/result-") == 4
+            and "notes/" in old.stdout and "log.md" in old.stdout and "unmatched" not in old.stdout
+            and "unclear version order" not in old.stdout and "Müller" not in old.stdout + old.stderr
+            and "private-value" not in old.stdout + old.stderr and str(root) not in old.stdout + old.stderr
+            and untouched),
+        "doctor flags an ambiguous version and treats a matching hash only as a candidate": (
+            mixed.returncode == 1 and "multiple versions" in mixed.stdout and "candidate" in mixed.stdout
+            and "unclear version order" not in mixed.stdout and "private-value" not in mixed.stdout + mixed.stderr),
+        "doctor distinguishes missing integration from page-level evidence without touching personal notes": (
+            all(r.returncode == 0 and "check integration" in r.stdout for r in (only, note))
+            and broad.returncode == 0 and "evidence anchors" in broad.stdout and "integration" not in broad.stdout
+            and unchanged and clean.returncode == 0 and "0 hint(s)" in clean.stdout),
+        "doctor checks public trigram rows only when the optional index is available": trigram_ok,
+        "doctor asks for an index rebuild for stale, old-layout or corrupt databases": (
+            all(r.returncode == 1 and "index:" in r.stdout for r in (stale, legacy, broken))),
+        "doctor routes an unmatched note source to the owner, not to repair": (
+            unmatched.returncode == 1 and "manual revision" in unmatched.stdout and "repair" not in unmatched.stdout
+            and "private-value" not in unmatched.stdout + unmatched.stderr),
+    }
+
+
+def repair_checks(root: Path) -> dict[str, bool]:
+    """Spec 0008 D2-D4: confirmed, version-exact migration of legacy chains with private pairs."""
+    repo = root / "repair-repo"
+    vault = repo / "knowledge"
+    day = dt.date.today().isoformat()
+    secret = "SIGNEDsecret77"
+
+    def run(*args: str, body: str = "", bundle: Path | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(CLI_PATH), "--vault", str(bundle or vault), *args],
+                              input=body, text=True, capture_output=True)
+
+    def snapshot(bundle: Path | None = None) -> dict:
+        return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in (bundle or vault).rglob("*") if p.is_file()}
+
+    def mapping(name: str, fill) -> Path:
+        lines = [json.loads(line) for line in template.read_text(encoding="utf-8").splitlines()]
+        target = root / name
+        target.write_text("".join(json.dumps(fill(entry), ensure_ascii=False) + "\n" for entry in lines),
+                          encoding="utf-8")
+        return target
+
+    def confirm(entry: dict) -> dict:
+        return {**entry, "source_id": "doc-" + entry["address"][-5], "confirmed": True}
+
+    def text_part(path: Path) -> bytes:
+        data = path.read_bytes()
+        return data[data.index(b"\n# "):data.index(b"\n\n## Original")]
+
+    # Acceptance 1: three local chains, four pages with local sources, a note and the log; no index.
+    (repo / "docs").mkdir(parents=True)
+    assert run("init").returncode == 0
+    for name in "abc":
+        (repo / "docs" / f"{name}.txt").write_text(f"original {name}", encoding="utf-8")
+        extra = ("--origin-project", "proj-x") if name == "a" else ()
+        assert run("capture", f"Doc {name}", "--source", (repo / "docs" / f"{name}.txt").as_uri(), *extra,
+                   "--body-file", "-", body=f"## Rule {name}\r\n\r\nText {name}.\n").returncode == 0
+    # Chain c lives in a day folder that only holds legacy captures (a purely private day).
+    private_day = vault / "sources/2001-01-01"
+    private_day.mkdir()
+    (vault / "sources" / day / "doc-c.md").rename(private_day / "doc-c.md")
+    log = vault / "log.md"
+    log.write_text(log.read_text(encoding="utf-8").replace(f"sources/{day}/doc-c.md", "sources/2001-01-01/doc-c.md"),
+                   encoding="utf-8")
+    for name in "abc":
+        folder = "2001-01-01" if name == "c" else day
+        assert run("page", "concept", f"Page {name}", "--source", (repo / "docs" / f"{name}.txt").as_uri(),
+                   "--body-file", "-", body=f"Claim [{name}](../sources/{folder}/doc-{name}.md#rule-{name}).\n\n"
+                   f"`[quoted](../sources/{folder}/doc-{name}.md)` stays.").returncode == 0
+    assert run("page", "concept", "Page four", "--source", (repo / "docs/a.txt").as_uri(),
+               "--body-file", "-", body="Mixed page.").returncode == 0
+    assert run("add", "Extra", "--source", (repo / "docs/b.txt").as_uri(), "-b", "Note").returncode == 0
+    db_path(vault).unlink()
+    legacy = {name: vault / "sources" / ("2001-01-01" if name == "c" else day) / f"doc-{name}.md" for name in "abc"}
+    legacy_bytes = {name: path.read_bytes() for name, path in legacy.items()}
+    doctor_before = run("doctor")
+    before = snapshot()
+    dry = run("repair")
+    template = root / "repair-map.jsonl"
+    written = run("repair", "--write-mapping", str(template))
+    unconfirmed = run("repair", "--mapping", str(template))
+    preview_unchanged = snapshot() == before
+    lines = [json.loads(line) for line in template.read_text(encoding="utf-8").splitlines()]
+    (root / "link-target").write_text("", encoding="utf-8")
+    os.symlink(root / "missing-target", root / "map-link")
+    refused = [run("repair", "--write-mapping", str(path)) for path in
+               (template, root / "map-link", vault / "map.jsonl")]
+    apply_only = run("repair", "--apply")
+    ok_map = mapping("repair-ok.jsonl", confirm)
+    confirmed_dry = run("repair", "--mapping", str(ok_map))
+    confirmed_unchanged = snapshot() == before
+    applied = run("repair", "--mapping", str(ok_map), "--apply")
+    twins = {name: vault / "sources" / day / f"doc-{name}-2.md" for name in "ab"}
+    twins["c"] = vault / "sources" / day / "doc-c.md"
+    twin_fields = {name: _capture_fields(path) for name, path in twins.items() if path.is_file()}
+    old_fields = {name: _capture_fields(path) for name, path in legacy.items()}
+    page_a = (vault / "concepts/page-a.md").read_text(encoding="utf-8")
+    switched = [vault / "concepts" / f"page-{n}.md" for n in ("a", "b", "c", "four")] + [
+        next((vault / "notes").glob("*/extra.md")), log]
+    job = next((vault / ".history/sb-repair").glob("*/job.md"), None)
+    backups = sorted(p.relative_to(job.parent / "backup").as_posix() for p in (job.parent / "backup").rglob("*")
+                     if p.is_file() and p.name != "index.md") if job else []
+    after = snapshot()
+    again = run("repair", "--mapping", str(ok_map), "--apply")
+    second_unchanged = snapshot() == after
+    doctor_after = run("doctor")
+    search = run("search", "Text", "-n", "20")
+    search_all = run("search", "Text", "-n", "20", "--all")
+    passages = run("search", "Text", "-n", "20", "--passages")
+    sources_index = (vault / "sources/index.md").read_text(encoding="utf-8")
+    day_index = (vault / "sources" / day / "index.md").read_text(encoding="utf-8")
+    private_index = (private_day / "index.md").read_text(encoding="utf-8")
+    impact_twin = run("graph", "impact", str(twins["a"].relative_to(vault)))
+    impact_legacy = run("graph", "impact", str(legacy["a"].relative_to(vault)))
+    lint_clean = run("lint")
+    page_four = vault / "concepts/page-four.md"
+    original_four = page_four.read_text(encoding="utf-8")
+    page_four.write_text(original_four + f"\n[Old](../sources/{day}/doc-a.md#rule-a)\n", encoding="utf-8")
+    lint_left = run("lint")
+    page_four.write_text(original_four, encoding="utf-8")
+    assert run("index").returncode == 0
+
+    # Acceptance 4: share only team files in a disposable repository, then a second checkout.
+    def git(*args: str, cwd: Path = repo) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=True)
+
+    (repo / ".gitignore").write_text("knowledge/index.db\nknowledge/.sb.lock\nknowledge/.history/\n"
+                                     "knowledge/personal/\nknowledge/_raw/\n", encoding="utf-8")
+    git("init", "-q")
+    git("config", "user.email", "t@example.org")
+    git("config", "user.name", "t")
+    replaced = {p.resolve() for p in legacy.values()} | {(private_day / "index.md").resolve()}
+    team = [p for p in repo.rglob("*") if p.is_file() and ".git" not in p.relative_to(repo).parts
+            and p.resolve() not in replaced and not any(part in (".history", "personal", "_raw")
+                                                        for part in p.relative_to(repo).parts)
+            and p.name not in ("index.db", ".sb.lock")]
+    git("add", *[str(p.relative_to(repo)) for p in team])
+    git_index = (repo / ".git/index").read_bytes()
+    shared = run("lint", "--share")
+    share_untouched = (repo / ".git/index").read_bytes() == git_index
+    git("add", str(legacy["a"].relative_to(repo)))
+    leaked = run("lint", "--share")
+    git("rm", "-q", "--cached", str(legacy["a"].relative_to(repo)))
+    git("commit", "-qm", "team")
+    clone = root / "repair-clone"
+    subprocess.run(["git", "clone", "-q", str(repo), str(clone)], check=True, capture_output=True)
+    clone_vault = clone / "knowledge"
+    clone_index = run("index", bundle=clone_vault)
+    clone_lint = run("lint", bundle=clone_vault)
+    clone_status = git("status", "--porcelain", cwd=clone).stdout
+    clone_search = run("search", "Text", "-n", "20", bundle=clone_vault)
+
+    def hits(result: subprocess.CompletedProcess, bundle: Path) -> list[str]:
+        return [line.replace(str(bundle) + "/", "") for line in result.stdout.splitlines()
+                if line.startswith(str(bundle))]
+
+    # Acceptance 3: two versions, an owner assignment and interrupted runs.
+    multi = root / "repair-multi"
+    (multi / "docs").mkdir(parents=True)
+    mv = multi / "knowledge"
+    assert run("init", bundle=mv).returncode == 0
+    doc = multi / "docs/doc.txt"
+    for version in ("1", "2"):
+        doc.write_text(f"original {version}", encoding="utf-8")
+        assert run("capture", "Doc", "--source", doc.as_uri(), "--body-file", "-", bundle=mv,
+                   body=f"## Clause {version}\n\nVersion {version}.").returncode == 0
+    v1, v2 = (mv / "sources" / day / name for name in ("doc.md", "doc-2.md"))
+    assert run("page", "concept", "Uses v1", "--source", doc.as_uri(), "--body-file", "-", bundle=mv,
+               body=f"Rule ([v1](../sources/{day}/doc.md#clause-1)).").returncode == 0
+    assert run("add", "Loose", "--source", doc.as_uri(), "-b", "Only the address.", bundle=mv).returncode == 0
+    template = root / "multi-map.jsonl"
+    assert run("repair", "--write-mapping", str(template), bundle=mv).returncode == 0
+    multi_template = json.loads(template.read_text(encoding="utf-8"))
+    multi_before = snapshot(mv)
+    unresolved = run("repair", "--mapping", str(mapping("multi-open.jsonl", lambda e: {
+        **e, "source_id": "doc", "confirmed": True, "accept_address_mismatch": True})), "--apply", bundle=mv)
+    unresolved_unchanged = snapshot(mv) == multi_before
+    loose = next((mv / "notes").glob("*/loose.md")).relative_to(mv).as_posix()
+    multi_map = mapping("multi-ok.jsonl", lambda e: {
+        **e, "source_id": "doc", "confirmed": True, "accept_address_mismatch": True,
+        "citations": [{"file": loose, "version": v2.relative_to(mv).as_posix()}]})
+    contradicting = run("repair", "--mapping", str(mapping("multi-contra.jsonl", lambda e: {
+        **e, "source_id": "doc", "confirmed": True, "accept_address_mismatch": True,
+        "citations": [{"file": loose, "version": v2.relative_to(mv).as_posix()},
+                      {"file": "concepts/uses-v1.md", "version": v2.relative_to(mv).as_posix()}]})),
+        "--apply", bundle=mv)
+    duplicate = run("repair", "--mapping", str(mapping("multi-dup.jsonl", lambda e: {
+        **e, "source_id": "doc", "confirmed": True, "accept_address_mismatch": True,
+        "citations": [{"file": loose, "version": v2.relative_to(mv).as_posix()},
+                      {"file": loose, "version": v1.relative_to(mv).as_posix()}]})), "--apply", bundle=mv)
+    contra_unchanged = snapshot(mv) == multi_before
+    multi_applied = run("repair", "--mapping", str(multi_map), "--apply", bundle=mv)
+    t1, t2 = (mv / "sources" / day / name for name in ("doc-3.md", "doc-4.md"))
+    uses = (mv / "concepts/uses-v1.md").read_text(encoding="utf-8")
+    loose_text = (mv / loose).read_text(encoding="utf-8")
+    multi_job = next((mv / ".history/sb-repair").glob("*/job.md"))
+    record = multi_job.read_text(encoding="utf-8")
+    backup_dir = multi_job.parent / "backup"
+    backup_bytes = {p: p.read_bytes() for p in backup_dir.rglob("*") if p.is_file()}
+    finished = snapshot(mv)
+    multi_lint = run("lint", bundle=mv)
+    multi_impact = run("graph", "impact", str(t2.relative_to(mv)), bundle=mv)
+
+    def interrupt(restore: list[str], damage: str = "") -> None:
+        """Recreate the state of a run stopped after the twins and the first `restore` files."""
+        for rel in restore:
+            (mv / rel).write_bytes((backup_dir / rel).read_bytes() + damage.encode("utf-8"))
+        multi_job.write_text(record.replace("- state: complete", "- state: started"), encoding="utf-8")
+
+    edited = sorted(re.findall(r"^\| `([^`]+)` \| [0-9a-f]{64} \| [0-9a-f]{64} \|$", record, re.M))
+    interrupt(edited + [p.relative_to(backup_dir).as_posix() for p in backup_dir.rglob("index.md")])
+    doctor_interrupted = run("doctor", bundle=mv)
+    resumed = run("repair", "--mapping", str(multi_map), "--apply", bundle=mv)
+    resumed_same = {p: d for p, (_, d) in snapshot(mv).items() if p.suffix == ".md"} == {
+        p: d for p, (_, d) in finished.items() if p.suffix == ".md"}
+    interrupt(edited[:1])
+    partial = run("repair", "--mapping", str(multi_map), "--apply", bundle=mv)
+    partial_same = {p: d for p, (_, d) in snapshot(mv).items() if p.suffix == ".md"} == {
+        p: d for p, (_, d) in finished.items() if p.suffix == ".md"}
+    interrupt(edited[:1], damage="foreign edit")
+    foreign_bytes = (mv / edited[0]).read_bytes()
+    foreign = run("repair", "--mapping", str(multi_map), "--apply", bundle=mv)
+    backups_kept = {p: p.read_bytes() for p in backup_dir.rglob("*") if p.is_file()} == backup_bytes
+
+    # Acceptance 2: existing portable chains, a one-byte conflict and invalid entries block everything.
+    mixed = root / "repair-mixed"
+    (mixed / "docs").mkdir(parents=True)
+    xv = mixed / "knowledge"
+    assert run("init", bundle=xv).returncode == 0
+    for name in "abc":
+        (mixed / "docs" / f"{name}.txt").write_text(f"original {name}", encoding="utf-8")
+        assert run("capture", f"Old {name}", "--source", (mixed / "docs" / f"{name}.txt").as_uri(),
+                   "--body-file", "-", body=f"## Part {name}\n\nSame {name}.", bundle=xv).returncode == 0
+        assert run("page", "concept", f"Mixed {name}", "--source", (mixed / "docs" / f"{name}.txt").as_uri(),
+                   "--body-file", "-", body=f"Uses {name}.", bundle=xv).returncode == 0
+    assert run("capture", "Twin a", "--source-id", "doc-a", "--source", "repo:docs/a.txt", "--body-file", "-",
+               body="## Part a\n\nSame a.", bundle=xv).returncode == 0
+    (mixed / "docs/a.txt").write_text("original a, newer", encoding="utf-8")
+    assert run("capture", "Twin a", "--source-id", "doc-a", "--source", "repo:docs/a.txt", "--body-file", "-",
+               body="## Part a\n\nNewer a.", bundle=xv).returncode == 0
+    assert run("capture", "Near b", "--source-id", "doc-b", "--source", "repo:docs/b.txt", "--body-file", "-",
+               body="## Part b\n\nSame b!", bundle=xv).returncode == 0
+    template = root / "mixed-map.jsonl"
+    assert run("repair", "--write-mapping", str(template), bundle=xv).returncode == 0
+    portable_a = f"sources/{day}/twin-a.md"
+    near_b = f"sources/{day}/near-b.md"
+
+    def mixed_entry(entry: dict, **changes) -> dict:
+        name = entry["address"][-5]
+        target = {"a": portable_a, "b": near_b}.get(name, "")
+        versions = [{**v, "target": target} for v in entry["versions"]]
+        return {**entry, "source_id": f"doc-{name}", "confirmed": True, "accept_address_mismatch": True,
+                "versions": versions, **changes.get(name, {})}
+
+    mixed_before = snapshot(xv)
+    conflict = run("repair", "--mapping", str(mapping("mixed-conflict.jsonl", lambda e: mixed_entry(
+        e, c={"confirmed": False}))), "--apply", bundle=xv)
+    invalid = run("repair", "--mapping", str(mapping("mixed-invalid.jsonl", lambda e: mixed_entry(
+        e, b={"confirmed": False}, c={"address": f"https://example.org/c?sig={secret}"}))), "--apply", bundle=xv)
+    bad_id = run("repair", "--mapping", str(mapping("mixed-id.jsonl", lambda e: mixed_entry(
+        e, b={"confirmed": False}, c={"source_id": f"Bad {secret}"}))), "--apply", bundle=xv)
+    stale = run("repair", "--mapping", str(mapping("mixed-stale.jsonl", lambda e: mixed_entry(
+        e, b={"confirmed": False}, c={"versions": [{**e["versions"][0], "sha256": "0" * 64}]}))),
+        "--apply", bundle=xv)
+    blocked_unchanged = snapshot(xv) == mixed_before
+    captures_before = len(list((xv / "sources").rglob("*.md")))
+    reused = run("repair", "--mapping", str(mapping("mixed-ok.jsonl", lambda e: mixed_entry(
+        e, b={"confirmed": False}, c={"confirmed": False}))), "--apply", bundle=xv)
+    mixed_lint = run("lint", bundle=xv)
+    out = applied.stdout + applied.stderr + written.stdout + dry.stdout
+
+    # Review regressions: metadata, code spans, owner fields, atomic twins, private days, damaged
+    # records, completion after lint and output without values.
+    edge = root / "repair-edge"
+    (edge / "docs").mkdir(parents=True)
+    ev = edge / "knowledge"
+    assert run("init", bundle=ev).returncode == 0
+    doc_e = edge / "docs/e.txt"
+    doc_e.write_text("original e", encoding="utf-8")
+    uri_e = doc_e.as_uri()
+    assert run("capture", "E", "--source", uri_e, "--body-file", "-", bundle=ev,
+               body="## Part\n\nText e.").returncode == 0
+    legacy_e = next((ev / "sources").glob("*/e.md"))
+    owner = ev / "concepts/owner.md"
+    owner.parent.mkdir(exist_ok=True)
+    long_title = "A very long owner title " * 6
+    owner.write_text(f'---\ntype: "concept"\nstatus: stable\ntitle_note: "{long_title}"\n'
+                     f'owner_note: "{uri_e}"\nsource: "{uri_e}"\n'
+                     f'owner_block: |\n  - {{ resource: "{uri_e}" }}\n'
+                     f'sources:\n  - {{ resource: "{uri_e}" }}\n'
+                     'generated: { by: human:me, at: 2026-01-01T00:00:00Z }\n'
+                     'verified:\n  - { by: "human:me", at: 2026-01-02T00:00:00Z }\n  - { by: "agent:x", at: 2026-01-03T00:00:00Z }\n'
+                     f"---\n# Owner\n\nReal <{uri_e}> and code `<{uri_e}>` and `[q](<{uri_e}>)`.\n\n"
+                     f"```text\n<{uri_e}>\n```\n", encoding="utf-8")
+    template = root / "edge-map.jsonl"
+    assert run("repair", "--write-mapping", str(template), bundle=ev).returncode == 0
+    edge_map = mapping("edge-ok.jsonl", lambda e: {**e, "source_id": "doc-e", "confirmed": True})
+    # A symlinked day folder must not redirect a new twin out of the bundle.
+    outside = root / "edge-outside"
+    outside.mkdir()
+    twin_day = ev / "sources" / day
+    real_day = ev / "sources" / "real-day"
+    twin_day.rename(real_day)
+    os.symlink(outside, twin_day)
+    redirected = run("repair", "--mapping", str(edge_map), "--apply", bundle=ev)
+    no_redirect = not any(outside.iterdir())
+    twin_day.unlink()
+    real_day.rename(twin_day)
+    for job_dir in (ev / ".history/sb-repair").glob("*"):
+        shutil.rmtree(job_dir)  # The stopped run left a started record; start fresh for this case.
+    # An invalid status makes lint fail after switching: the job must not count as complete.
+    note_bad = ev / "notes/bad.md"
+    note_bad.parent.mkdir(exist_ok=True)
+    note_bad.write_text("---\ntype: observation\nstatus: weird\n---\n# Bad\n", encoding="utf-8")
+    lint_blocked = run("repair", "--mapping", str(edge_map), "--apply", bundle=ev)
+    record_e = next((ev / ".history/sb-repair").glob("*/job.md"))
+    state_after_lint = re.findall(r"^- state: (\w+)$", record_e.read_text(encoding="utf-8"), re.M)
+    note_bad.unlink()
+    switched_owner = owner.read_bytes()
+    backup_owner = record_e.parent / "backup/concepts/owner.md"
+    owner.write_bytes(backup_owner.read_bytes())  # Someone restored the page after the interrupted run.
+    restored = run("repair", "--mapping", str(edge_map), "--apply", bundle=ev)
+    restored_kept = owner.read_bytes() == backup_owner.read_bytes()
+    state_restored = re.findall(r"^- state: (\w+)$", record_e.read_text(encoding="utf-8"), re.M)
+    owner.write_bytes(switched_owner)
+    completed = run("repair", "--mapping", str(edge_map), "--apply", bundle=ev)
+    state_completed = re.findall(r"^- state: (\w+)$", record_e.read_text(encoding="utf-8"), re.M)
+    owner_text = owner.read_text(encoding="utf-8")
+    twin_e = next(p for p in (ev / "sources" / day).glob("e-*.md"))
+    edge_out = "".join(r.stdout + r.stderr for r in (redirected, lint_blocked, completed))
+    # Interruption while publishing a twin leaves only a hidden temporary file; the run resumes.
+    record_text = record_e.read_text(encoding="utf-8")
+    twin_bytes_e = twin_e.read_bytes()
+    backup_e = record_e.parent / "backup"
+    for stored in backup_e.rglob("*"):
+        if stored.is_file():
+            (ev / stored.relative_to(backup_e)).write_bytes(stored.read_bytes())
+    twin_e.unlink()
+    (twin_e.parent / f".{twin_e.name}.999.tmp").write_bytes(twin_bytes_e[:20])
+    record_e.write_text(record_text.replace("- state: complete", "- state: started"), encoding="utf-8")
+    restarted = run("repair", "--mapping", str(edge_map), "--apply", bundle=ev)
+    restart_ok = (restarted.returncode == 0 and twin_e.read_bytes() == twin_bytes_e
+                  and owner.read_text(encoding="utf-8") == owner_text)
+    (twin_e.parent / f".{twin_e.name}.999.tmp").unlink()
+    # A damaged twin hides nothing, supersedes nothing and is reported to the owner.
+    twin_e.write_bytes(twin_bytes_e.replace(b"Text e.", b"Text E."))
+    damaged_search = run("search", "Text", "--all", bundle=ev)
+    damaged_doctor = run("doctor", bundle=ev)
+    damaged_graph = run("graph", "impact", str(twin_e.relative_to(ev)), bundle=ev)
+    assert run("index", bundle=ev).returncode == 0
+    damaged_nav = (ev / "sources" / day / "index.md").read_text(encoding="utf-8")
+    twin_e.write_bytes(twin_bytes_e)
+    assert run("verify", str(twin_e.relative_to(ev)), "--by", "agent:check", bundle=ev).returncode == 0
+    nolog = root / "repair-nolog"
+    (nolog / "docs").mkdir(parents=True)
+    nv = nolog / "knowledge"
+    assert run("init", bundle=nv).returncode == 0
+    (nolog / "docs/n.txt").write_text("original n", encoding="utf-8")
+    assert run("capture", "N", "--source", (nolog / "docs/n.txt").as_uri(), "--body-file", "-", bundle=nv,
+               body="## Part\n\nText n.").returncode == 0
+    (nv / "log.md").unlink()
+    template = root / "nolog-map.jsonl"
+    assert run("repair", "--write-mapping", str(template), bundle=nv).returncode == 0
+    nolog_map = mapping("nolog-ok.jsonl", lambda e: {**e, "source_id": "doc-n", "confirmed": True})
+    nolog_applied = run("repair", "--mapping", str(nolog_map), "--apply", bundle=nv)
+    nolog_log = (nv / "log.md").read_text(encoding="utf-8") if (nv / "log.md").is_file() else ""
+    nolog_after = snapshot(nv)
+    nolog_again = run("repair", "--mapping", str(nolog_map), "--apply", bundle=nv)
+    nolog_unchanged = snapshot(nv) == nolog_after
+    # Interrupted after creating the log: the same job resumes instead of seeing a changed plan.
+    nolog_record = next((nv / ".history/sb-repair").glob("*/job.md"))
+    nolog_record.write_text(nolog_record.read_text(encoding="utf-8").replace("- state: complete", "- state: started"),
+                            encoding="utf-8")
+    nolog_log_bytes = (nv / "log.md").read_bytes()
+    nolog_resumed = run("repair", "--mapping", str(nolog_map), "--apply", bundle=nv)
+    nolog_ok = (nolog_resumed.returncode == 0 and (nv / "log.md").read_bytes() == nolog_log_bytes
+                and "- state: complete" in nolog_record.read_text(encoding="utf-8")
+                and nolog_applied.returncode == 0 and nolog_log.startswith("# Update Log\n")
+                and nolog_log.count("**Repair**") == 1 and nolog_again.returncode == 0
+                and "nothing to do" in nolog_again.stdout and nolog_unchanged)
+    verified_twin_hidden = legacy_e.name + ")" not in (run("index", bundle=ev) and
+                                                       (ev / "sources" / day / "index.md").read_text(encoding="utf-8"))
+    return {
+        "repair previews change nothing and write an exclusive private template": (
+            doctor_before.returncode == 1 and "index" in doctor_before.stdout and "repair" in doctor_before.stdout
+            and dry.returncode == 0 and unconfirmed.returncode == 0 and confirmed_dry.returncode == 0
+            and preview_unchanged and confirmed_unchanged and written.returncode == 0
+            and sorted(re.findall(r"^ +cited by (.+)$", dry.stdout, re.M))
+            == sorted(p.relative_to(vault).as_posix() for p in switched if p != log)
+            and sorted(e["address"] for e in lines) == ["repo:docs/a.txt", "repo:docs/b.txt", "repo:docs/c.txt"]
+            and all(e["source_id"] == "" and e["confirmed"] is False for e in lines)
+            and all(r.returncode != 0 for r in refused) and not (vault / "map.jsonl").exists()
+            and apply_only.returncode != 0 and str(repo / "docs") not in out and "file:" not in out),
+        "repair writes byte-exact twins and switches every confirmed citation": (
+            applied.returncode == 0 and len(twin_fields) == 3
+            and all(path.read_bytes() == legacy_bytes[n] for n, path in legacy.items())
+            and all(text_part(twins[n]) == text_part(legacy[n]) for n in "abc")
+            and all(twin_fields[n]["content_sha256"] == old_fields[n]["content_sha256"]
+                    and twin_fields[n]["original_sha256"] == old_fields[n]["original_sha256"]
+                    and twin_fields[n]["capture_scope"] == old_fields[n]["capture_scope"]
+                    and twin_fields[n]["source_id"] == f"doc-{n}" for n in "abc")
+            and twin_fields["a"].get("origin_projects") == "proj-x"
+            and f"(../sources/{day}/doc-a-2.md#rule-a)" in page_a
+            and f"`[quoted](../sources/{day}/doc-a.md)`" in page_a
+            and all("file:" not in p.read_text(encoding="utf-8") for p in switched)
+            and not any(".history" in p.read_text(encoding="utf-8") for p in twins.values())
+            and backups == sorted([*(p.relative_to(vault).as_posix() for p in switched)])
+            and log.read_text(encoding="utf-8").count("**Repair**") == 1),
+        "repeated repair writes nothing and doctor no longer asks for migration": (
+            again.returncode == 0 and second_unchanged and "nothing to do" in again.stdout
+            and doctor_after.returncode == 0 and "repair" not in doctor_after.stdout
+            and "legacy" not in doctor_after.stdout),
+        "replaced legacy captures leave navigation and default search but stay local with --all": (
+            bool(hits(search, vault)) and all("-2.md" in h or "2001" not in h and "doc-c.md" in h
+                                       for h in hits(search, vault) if h.startswith("sources/"))
+            and f"sources/{day}/doc-a.md" not in hits(search, vault)
+            and f"sources/{day}/doc-a.md" in hits(search_all, vault)
+            and not any(f"/{day}/doc-a.md#" in h for h in hits(passages, vault))
+            and "2001-01-01" not in sources_index and "doc-c.md" not in private_index
+            and "# 2001-01-01" in private_index and "doc-a.md)" not in day_index and "doc-a-2.md" in day_index),
+        "graph impact runs from twin to legacy capture and lint reports remaining legacy citations": (
+            impact_twin.returncode == 0 and "concepts/page-a.md" in impact_twin.stdout
+            and "0 file(s)" in impact_legacy.stdout and lint_clean.returncode == 0
+            and "0 uncited capture(s)" in lint_clean.stdout
+            and f"superseded evidence: concepts/page-four.md cites sources/{day}/doc-a.md; "
+                f"current is sources/{day}/doc-a-2.md" in lint_left.stdout),
+        "a team checkout without private files indexes and finds the same knowledge": (
+            shared.returncode == 0 and share_untouched and leaked.returncode == 1
+            and clone_index.returncode == 0 and clone_lint.returncode == 0 and clone_status == ""
+            and hits(clone_search, clone_vault) == hits(search, vault)),
+        "repair keeps each version's evidence and needs an owner choice for a bare local source": (
+            unresolved.returncode == 1 and unresolved_unchanged and "assign the version" in unresolved.stdout
+            and contradicting.returncode == 1 and "contradicts the version this file links" in contradicting.stdout
+            and duplicate.returncode == 1 and "contradictory version assignments" in duplicate.stdout
+            and contra_unchanged
+            and multi_template["citations"] == [{"file": loose, "version": ""}]
+            and multi_applied.returncode == 0 and f"(../sources/{day}/doc-3.md#clause-1)" in uses
+            and f"sources/{day}/doc-4.md" in loose_text and "doc-3.md" not in loose_text
+            and v1.is_file() and v2.is_file() and _capture_fields(t2)["source_id"] == "doc"
+            and "(doc-3.md)" in t2.read_text(encoding="utf-8").rsplit("## Previous capture", 1)[1]
+            and f"superseded evidence: concepts/uses-v1.md cites sources/{day}/doc-3.md; "
+                f"current is sources/{day}/doc-4.md" in multi_lint.stdout
+            and "concepts/uses-v1.md" in multi_impact.stdout and "-supersedes->" in multi_impact.stdout),
+        "an interrupted repair resumes without duplicates and stops on foreign edits": (
+            doctor_interrupted.returncode == 1 and "interrupted repair" in doctor_interrupted.stdout
+            and resumed.returncode == 0 and resumed_same and partial.returncode == 0 and partial_same
+            and len(list((mv / "sources").rglob("doc*.md"))) == 4
+            and foreign.returncode == 1 and "changed by someone else" in foreign.stdout
+            and (mv / edited[0]).read_bytes() == foreign_bytes and backups_kept
+            and (mv / "log.md").read_text(encoding="utf-8").count("**Repair**") == 1),
+        "repair keeps owner metadata, code spans and quoted values while switching real sources": (
+            completed.returncode == 0 and state_completed == ["complete"]
+            and f'owner_block: |\n  - {{ resource: "{uri_e}" }}\n' in owner_text
+            and f'sources:\n  - {{ resource: "sources/{day}/{twin_e.name}" }}\n' in owner_text
+            and f'owner_note: "{uri_e}"' in owner_text and f'title_note: "{long_title}"' in owner_text
+            and "status: stable" in owner_text and "verified" not in owner_text and "agent:x" not in owner_text
+            and f'source: "sources/{day}/{twin_e.name}"' in owner_text
+            and f"Real [E]({twin_e.name})".replace(twin_e.name, f"../sources/{day}/{twin_e.name}") in owner_text
+            and f"code `<{uri_e}>` and `[q](<{uri_e}>)`" in owner_text and f"```text\n<{uri_e}>\n```" in owner_text),
+        "repair refuses symlinked write paths, completes only after lint and prints no values": (
+            redirected.returncode != 0 and no_redirect and lint_blocked.returncode == 1
+            and state_after_lint == ["switched"] and "[sb] lint:" in lint_blocked.stdout
+            and restored.returncode == 1 and restored_kept and state_restored == ["switched"]
+            and "changed by someone else" in restored.stdout
+            and "weird" not in edge_out and str(edge) not in edge_out and "file:" not in edge_out),
+        "a twin interrupted while publishing is rewritten whole on the next run": restart_ok,
+        "repair creates a missing log once and then writes nothing": nolog_ok,
+        "a damaged repair pair is reported and neither hides nor supersedes the legacy capture": (
+            damaged_doctor.returncode == 1 and "no longer matches" in damaged_doctor.stdout
+            and legacy_e.name in damaged_search.stdout.replace(str(ev), "")
+            and legacy_e.relative_to(ev).as_posix() not in damaged_graph.stdout
+            and f"({legacy_e.name})" in damaged_nav and verified_twin_hidden),
+        "repair blocks conflicts and invalid entries before any write and reuses exact twins": (
+            all(r.returncode == 1 and "blocked; nothing was written" in r.stdout
+                for r in (conflict, invalid, bad_id, stale)) and blocked_unchanged
+            and "not an exact portable copy" in conflict.stdout
+            and all(secret not in r.stdout + r.stderr for r in (invalid, bad_id))
+            and "versions do not match" in stale.stdout
+            and reused.returncode == 0 and len(list((xv / "sources").rglob("*.md"))) == captures_before
+            and "open" in reused.stdout
+            and f"sources/{day}/twin-a.md" in (xv / "concepts/mixed-a.md").read_text(encoding="utf-8")
+            and f"superseded evidence: concepts/mixed-a.md cites {portable_a}; current is sources/{day}/twin-a-2.md"
+                in mixed_lint.stdout),
+    }
 
 
 def share_checks(root: Path) -> dict[str, bool]:
