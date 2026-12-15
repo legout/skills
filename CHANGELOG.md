@@ -6,6 +6,9 @@ matching Git tag exists.
 
 ## Unreleased
 
+- Added `duckdb-wasm` for serverless single-file HTML data apps in the browser: DuckDB-WASM engine with automatic AlaSQL/hyparquet/SheetJS fallback, lazy two-stage SQL views (`v_raw_*` → `v_active_*`), predicate/projection pushdown, automatic timestamp filters and a default `LIMIT` guardrail; design-agnostic, combinable with the `siemens-element-canvas` design layer. Ships a reference implementation of loader, Arrow normalization, view and chart-aggregation building blocks.
+- Added `duckdb-wasm-lakehouse`, an extension of `duckdb-wasm` for S3 Lakehouse tables from the browser: Apache Iceberg (Amazon S3 Tables, SeaweedFS REST catalogs), Hive-partitioned S3 Parquet, DuckLake over HTTP catalogs, and a Delta Lake `_delta_log` client-side pruning workaround with Web Crypto SigV4. Enforces HTTP Range Requests instead of full downloads, RAM-only credentials with one-click cleanup, and CORS templates for S3 and REST catalog endpoints.
+
 - **Breaking:** `second-brain` now requires Python 3.12+. The Native skill checks a separately installed stable `second-brain >=0.1.0,<0.2.0` CLI; use `sb` instead of the embedded script. Portable is built from the same verified wheel and runs offline without package installation. For Python 3.9–3.11 keep catalog `v0.8.0`. See [installation and rollback](README.md#second-brain-choose-one-delivery).
 - `second-brain`: inspect version-specific evidence and preview linked drafts before creating them together. Interrupted jobs block search and unrelated writes until explicit recovery. Check source counterexamples and direct answers separately from navigation, and check local job completion separately from staged sharing blockers.
 
