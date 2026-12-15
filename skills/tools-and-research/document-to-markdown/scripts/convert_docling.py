@@ -52,7 +52,7 @@ def convert(args, source, output) -> None:
         TableStructureOptions,
     )
     from docling.document_converter import DocumentConverter, PdfFormatOption
-    from docling_core.types.doc import ImageRefMode
+    from docling_core.types.doc.base import ImageRefMode
 
     options = PdfPipelineOptions(
         do_ocr=True,
@@ -75,7 +75,7 @@ def convert(args, source, output) -> None:
     result = converter.convert(source)
     elapsed = time.perf_counter() - start
     if result.status.value != "success":
-        raise SystemExit(f"Incomplete conversion: {result.status}; {result.errors}")
+        raise ValueError(f"Incomplete conversion: {result.status}; {result.errors}")
     doc = result.document
     assets = output / "images"
     doc.save_as_markdown(
@@ -97,14 +97,19 @@ def convert(args, source, output) -> None:
         )
         pages.append((page_no, path.read_text(encoding="utf-8")))
     write_paged(output, pages)
+    # The base pipeline serializer omits TableFormer-specific options.
+    settings = options.model_dump(mode="json")
+    settings["table_structure_options"] = options.table_structure_options.model_dump(mode="json")
     write_run(
         output,
         source,
         "docling",
         len(doc.pages),
         elapsed,
-        options.model_dump(mode="json"),
+        settings,
         ("docling", "docling-core", "rapidocr", "onnxruntime"),
+        files=("document.json",),
+        input_sha256=result.input.document_hash,
     )
     print(f"Docling candidate: {len(doc.pages)} pages, {elapsed:.1f}s -> {output}")
 

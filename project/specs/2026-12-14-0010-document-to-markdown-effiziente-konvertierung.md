@@ -1,6 +1,6 @@
 # 0010 · Document to Markdown: einmal extrahieren, gezielt nachprüfen
 
-**R2 · am 2026-12-15 vom Owner mit „freigabe. und dann ersteinmal commit und push“ als Spezifikation für D1–D5 angenommen.** Ersetzt R1 vom 2026-12-14. Offene Entscheidungen sind vor der betroffenen Planung zu klären. Die beschriebenen Optionen sind keine bereits verfügbaren Funktionen.
+**R2 · am 2026-12-15 vom Owner mit „freigabe. und dann ersteinmal commit und push“ als Spezifikation für D1–D5 angenommen.** Ersetzt R1 vom 2026-12-14. Die Entscheidung zu D5 ist unten festgehalten. Die beschriebenen Optionen sind keine bereits verfügbaren Funktionen.
 
 SHA-256 der freigegebenen R2 vor Statusänderung: `b6e4f8c64ed506dd865e3784c53830e30eab5e7db7097b776f4e54f9984eab9a`.
 
@@ -109,6 +109,6 @@ Der Verbraucher erhält den ausdrücklich gewählten lokalen Befund und die frei
 
 Für die Abnahme eine synthetische PDF mit vorab bekannten Sollstellen verwenden. Gegen den unveränderten Katalogstand getrennt messen: Erstlauf, gezielte Korrektur, zulässige Wiederverwendung. Zählen, welche Seiten in welcher Auflösung tatsächlich gerendert, welche Regionen erneut geparst und welche Texte vom Modell neu ausgegeben wurden. Zeit und Token mit Host, Modell und Version berichten. D2.2, D3.2 und D5.1 haben konkrete Einsparziele; ein schnellerer Lauf mit verlorenen Inhalten besteht nicht. Die früheren Laufzeiten des gesamten Wiki-Aufbaus sind kein PDF-Benchmark.
 
-**Vor Planung zu entscheiden:** Reicht für die erste gemeinsame Nutzung ein ausdrücklich ausgewählter, unveränderter strukturierter Parserbefund plus D5? Empfehlung: ja, zunächst am [lokalen Docling-Weg](../../skills/tools-and-research/document-to-markdown/references/structured-pdf.md) und den Anforderungen von 0012 prüfen. Erst ein nachgewiesener weiterer Verbraucher rechtfertigt ein allgemeines Austauschformat. Kein laufübergreifender Cache oder neues Paket per Nebenentscheidung.
+**Entscheidung zu D5 · 2026-12-15:** Der Owner hat „0010 mit Docling planen“ gewählt. Für die erste gemeinsame Nutzung genügt der ausdrücklich ausgewählte, unveränderte [lokale Docling-Befund](../../skills/tools-and-research/document-to-markdown/references/structured-pdf.md) (`document.json` mit `run.json`) plus D5-Nachweis. Die Eignung für [0012 E2](./2026-12-14-0012-document-extract-tabellendaten.md) an der Originalzuordnung prüfen. Weder eine Markdown-Lesefassung noch ein neues Austauschformat ist für die Tabellenübergabe erforderlich. Kein laufübergreifender Cache, kein neues Paket. Docling ist keine Pflicht für andere Konvertierungswege.
 
-**Übergabestand:** Planning Contract v1, installiert `fd2eb08949a360afddfeb85c308e1b5f22d71a05`, angewandter [Katalogentwurf](../../skills/workflow/planning-contract/SKILL.md) `adcc6d9288d6c5ddefd5d01b8689d65af049f9e2`. Keine neuen bestätigten Domänenbegriffe oder ADR-Entscheidungen. Weder eine neue Verarbeitung interner Dokumente noch die Implementierung ist freigegeben.
+**Übergabestand bei Erstellung von R2:** Planning Contract v1, damals installiert `fd2eb08949a360afddfeb85c308e1b5f22d71a05`, angewandter [Katalogstand](../../skills/workflow/planning-contract/SKILL.md) `adcc6d9288d6c5ddefd5d01b8689d65af049f9e2`. Keine neuen bestätigten Domänenbegriffe oder ADR-Entscheidungen. Weder eine neue Verarbeitung interner Dokumente noch die Implementierung ist freigegeben.

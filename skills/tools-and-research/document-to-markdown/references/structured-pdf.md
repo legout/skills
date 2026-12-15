@@ -41,12 +41,14 @@ It writes raw Markdown, per-page exports, `document-paged.md`, structured JSON,
 referenced picture assets and `run.json`. Page markers are provenance aids, not
 proof that Docling did not merge/reorder content across a page boundary. Verify
 attendee cells, receipt value associations and checkbox state against the source.
+For a [local table handoff](local-handoff.md), keep the original Docling JSON
+and matching run record. Do not rewrite the JSON to fill apparent gaps.
 
 Docling supports Windows/macOS/Linux. The default RapidOCR/ONNX backend is portable;
 Apple Vision is a separate macOS-only OCR option, not a Windows fallback. A GPU is
 optional; the helper defaults to CPU. PyTorch/layout/table models make the complete
-pipeline substantially heavier than standalone RapidOCR. First use downloads
-weights; separate download/startup time from document inference when comparing.
+pipeline substantially heavier than standalone RapidOCR. First use may download
+weights. Confirm permission first; time setup separately from inference.
 
 ## MinerU: Basic versus Standard
 

@@ -32,6 +32,13 @@ def run_script(name, *args):
     )
 
 
+def handoff(workspace, *args):
+    return subprocess.run(
+        [sys.executable, str(SCRIPTS / "handoff.py"), *map(str, args)],
+        cwd=workspace, capture_output=True, text=True, check=False,
+    )
+
+
 def make_fixture(destination):
     """Synthetic two-page scan: blank table cells, selections and two receipt regions."""
     from PIL import Image
@@ -117,6 +124,44 @@ def make_fixture(destination):
     print(destination)
 
 
+def mixed_pdf(path):
+    """Eight physical pages with known native, visual and layout checks."""
+    from PIL import Image, ImageDraw
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+
+    writer = canvas.Canvas(str(path), pagesize=(595, 842))
+    writer.drawString(40, 750, "Auftrag / Order 00371")
+    writer.showPage()
+    writer.drawString(40, 750, "OK")
+    writer.acroForm.checkbox(name="approved", x=70, y=745, checked=True)
+    writer.showPage()
+    scan = Image.new("RGB", (300, 150), "white")
+    ImageDraw.Draw(scan).multiline_text(
+        (20, 10), "Kosten / Costs\n\nCode      EUR\nA*           3,00\nB\n\n* netto / net", fill="black"
+    )
+    writer.drawImage(ImageReader(scan), 20, 400)
+    writer.showPage()
+    for i in range(5):
+        writer.drawString(40, 750 - 20 * i, f"Left: first paragraph, line {i}")
+        writer.drawString(320, 750 - 20 * i, f"Right: second paragraph, line {i}")
+    writer.drawString(40, 540, "Kosten / Costs (2)")
+    writer.drawString(40, 500, "Code      EUR")
+    writer.drawString(40, 470, "C             4,00")
+    writer.showPage()
+    for page in range(5, 9):
+        writer.setPageRotation(90 if page == 6 else 0)
+        writer.drawString(50, 200, f"Page {page}")
+        if page == 5:
+            writer.drawString(50, 170, "Auftrag 00371")
+            writer.drawString(50, 140, "Anzahlung -12,00")
+            writer.drawString(50, 110, "Deposit -12,00")
+        if page == 7:
+            writer.drawString(50, 170, "Legende / Key: A = 003, B = 007")
+        writer.showPage()
+    writer.save()
+
+
 class ArtifactChecks(unittest.TestCase):
     def test_skill_frontmatter_is_valid_yaml(self):
         import yaml
@@ -179,18 +224,121 @@ class ArtifactChecks(unittest.TestCase):
             result = run_script("check_markdown.py", md)
             self.assertEqual(result.returncode, 0, result.stdout)
 
+    def test_paged_draft_and_native_gaps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pdf, native = base / "mixed.pdf", base / "native"
+            mixed_pdf(pdf)
+            inspected = run_script("render_pdf.py", pdf, "--inspect", "--output-dir", native)
+            self.assertEqual(inspected.returncode, 0, inspected.stderr)
+            parts = sorted(native.glob("page-*.json"))
+            draft, revision = base / "draft.md", base / "revision.md"
+            other = shutil.copytree(native, base / "other")
+            info = json.loads((other / "source.json").read_text())
+            info["source_sha256"] = "a" * 64
+            (other / "source.json").write_text(json.dumps(info))
+            mixed = run_script("assemble_markdown.py", draft, parts[0], other / parts[1].name)
+            self.assertNotEqual(mixed.returncode, 0)
+            self.assertFalse(draft.exists())
+            # The scanned page must not be silently assembled as a blank page.
+            self.assertNotEqual(run_script("assemble_markdown.py", draft, *parts).returncode, 0)
+            self.assertFalse(draft.exists())
+            scan = parts[2] = base / "page-003.md"
+            scan.write_bytes(
+                b"<!-- source page 3 -->\r\n## Kosten / Cost\r\n\r\n"
+                b"|Code|EUR|\r\n|---|---|\r\n|A*|3,00|\r\n|B||\r\n\r\n* netto / net"
+            )
+            built = run_script("assemble_markdown.py", draft, *parts)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            before = draft.read_bytes()
+            self.assertIn(scan.read_bytes(), before)
+            scan.write_bytes(scan.read_bytes().replace(b"Cost", b"Costs"))
+            self.assertNotEqual(run_script("assemble_markdown.py", draft, *parts).returncode, 0)
+            self.assertEqual(draft.read_bytes(), before)
+            revised = run_script("assemble_markdown.py", revision, *parts)
+            self.assertEqual(revised.returncode, 0, revised.stderr)
+            self.assertEqual(revision.read_bytes(), before.replace(b"Cost\r", b"Costs\r"))
+
+            source = ("--authorized", pdf.name)
+            raw = (*source, "native/page-001.json", "--pages", 1)
+            raw_hash = handoff(base, *raw, "--record", "raw.json")
+            self.assertEqual(raw_hash.returncode, 0, raw_hash.stderr)
+            (base / "review.json").write_text(json.dumps([{
+                "page": 2, "region": "OK", "method": "text", "unresolved": ["selection"],
+            }]))
+            view = (*source, revision.name, "--from-run", "native/source.json", "--pages", *range(1, 9))
+            saved = handoff(base, *view, "--record", "view.json", "--review", "review.json")
+            self.assertEqual(saved.returncode, 0, saved.stderr)
+            verify = (*view, "--check", "view.json", saved.stdout.strip())
+            reviewed = handoff(base, *verify)
+            self.assertEqual(reviewed.returncode, 0, reviewed.stderr)
+            self.assertEqual(json.loads(reviewed.stdout)["review"][0]["unresolved"], ["selection"])
+
+            damaged = revision.read_text().replace("Auftrag 00371", "Auftrag 0371")
+            damaged = damaged.replace("Anzahlung -12,00", "Anzahlung +12,00")
+            damaged = damaged.replace("Deposit -12,00", "").replace("Page 8", "Page 8 -12,00 -12,00")
+            revision.write_text(damaged)
+            self.assertNotEqual(handoff(base, *verify).returncode, 0)
+            reuse = handoff(base, *raw, "--check", "raw.json", raw_hash.stdout.strip())
+            self.assertEqual(reuse.returncode, 0, reuse.stderr)
+            overview = base / "overview"
+            rendered = run_script("render_pdf.py", pdf, "--output-dir", overview, "--dpi", 36)
+            self.assertEqual(rendered.returncode, 0, rendered.stderr)
+            viewed = [1, 3, 4, 5, 6, 7, 8]
+            result = run_script(
+                "check_markdown.py", revision, "--native", native,
+                "--rendered", overview, "--viewed", *viewed,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["semantic_verification"], "requires_source_review")
+            coverage = report["coverage"]
+            self.assertEqual(coverage["rendered"], list(range(1, 9)))
+            self.assertEqual(coverage["visually_checked_reported"], viewed)
+            self.assertIn({"page": 2, "reasons": ["visual_content"]}, coverage["review_hints"])
+            self.assertEqual(coverage["text_compared"], [1, 2, 4, 5, 6, 7, 8])
+            self.assertEqual(coverage["uncompared"], [{"page": 3, "reason": "no_native_text"}])
+            changes = coverage["differences"]
+            self.assertEqual({d["page"] for d in changes}, {5, 8})
+            missing = " ".join(d["source"] for d in changes if d["page"] == 5)
+            self.assertIn("00371", missing)
+            self.assertIn("Deposit", missing)
+            self.assertEqual(missing.count("-12,00"), 2)
+            added = " ".join(d["markdown"] for d in changes if d["page"] == 5)
+            self.assertIn("0371", added)
+            self.assertIn("+12,00", added)
+            self.assertEqual(changes[-1]["markdown"], "-12,00 -12,00")
+            self.assertEqual(revision.read_text(), damaged)
+
+    def test_native_preflight_keeps_text_and_flags_visual_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "mixed.pdf"
+            mixed_pdf(pdf)
+            output = Path(tmp) / "inspection"
+            result = run_script("render_pdf.py", pdf, "--inspect", "--output-dir", output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = (output / "source.json").read_text()
+            self.assertNotIn("00371", summary)
+            self.assertFalse(list(output.glob("*.png")))
+            pages = json.loads(summary)["pages"]
+            self.assertEqual([p["page"] for p in pages], list(range(1, 9)))
+            native = json.loads((output / "page-001.json").read_text())
+            self.assertEqual(native["text"], "Auftrag / Order 00371")
+            self.assertTrue(native["text_rects"])
+            self.assertEqual(pages[1]["widgets"], 1)
+            self.assertEqual(json.loads((output / "page-002.json").read_text())["text"], "OK")
+            self.assertEqual((pages[2]["native_chars"], pages[2]["images"]), (0, 1))
+            self.assertIn("no_native_text", pages[2]["review"])
+            self.assertIn("reading_order", pages[3]["review"])
+            self.assertEqual(pages[5]["rotation"], 90)
+
     def test_render_and_crop_preserve_source_and_refuse_overwrites(self):
         from PIL import Image
-        from reportlab.pdfgen import canvas
 
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             pdf = base / "synthetic.pdf"
-            writer = canvas.Canvas(str(pdf))
-            writer.drawString(50, 750, "Synthetic page one")
-            writer.showPage()
-            writer.drawString(50, 750, "Synthetic page two")
-            writer.save()
+            mixed_pdf(pdf)
             original = pdf.read_bytes()
             pages = base / "pages"
             rendered = run_script(
@@ -198,24 +346,150 @@ class ArtifactChecks(unittest.TestCase):
             )
             self.assertEqual(rendered.returncode, 0, rendered.stderr)
             metadata = json.loads((pages / "source.json").read_text())
-            self.assertEqual(metadata["page_count"], 2)
+            self.assertEqual(metadata["page_count"], 8)
+            self.assertEqual(metadata["selection"], list(range(1, 9)))
             self.assertEqual(
                 metadata["source_sha256"], hashlib.sha256(original).hexdigest()
             )
+            # The checked widget starts at (70, 745) in PDF units; inspect its interior.
+            with Image.open(pages / "page-002.png") as form:
+                mark = form.crop((74, 81, 86, 93)).convert("L")
+                self.assertLess(min(mark.tobytes()), 128)
             crop = base / "crop.png"
             result = run_script(
-                "crop_image.py", pages / "page-001.png", crop, "--box", 0, 0, 40, 30
+                "crop_image.py", pages / "page-001.png", crop, "--box", 0, 0, 40, 30, "--record"
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             with Image.open(crop) as image:
                 self.assertEqual(image.size, (40, 30))
             self.assertEqual(pdf.read_bytes(), original)
+            detail = ("--authorized", pdf.name, crop.name, "--parent", "pages/page-001.png", "--pages", 1)
+            saved = handoff(base, *detail, "--dpi", 72, "--record", "detail.json")
+            self.assertEqual(saved.returncode, 0, saved.stderr)
+            check = ("--check", "detail.json", saved.stdout.strip())
+            verified = handoff(base, *detail, "--dpi", 72, *check)
+            self.assertEqual(verified.returncode, 0, verified.stderr)
+            self.assertEqual(json.loads(verified.stdout)["box"], [0, 0, 40, 30])
+            self.assertIn("DPI", handoff(base, *detail, "--dpi", 300, *check).stderr)
             again = run_script("render_pdf.py", pdf, "--output-dir", pages)
             self.assertNotEqual(again.returncode, 0)
             again = run_script(
                 "crop_image.py", pages / "page-001.png", crop, "--box", 0, 0, 40, 30
             )
             self.assertNotEqual(again.returncode, 0)
+            pdf.write_bytes(original + b"\n")
+            self.assertIn("original", handoff(base, *detail, "--dpi", 72, *check).stderr)
+
+    def test_render_selection_and_subset_use_original_page_numbers(self):
+        import pypdfium2 as pdfium
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "mixed.pdf"
+            mixed_pdf(pdf)
+            output = Path(tmp) / "detail"
+            args = ("render_pdf.py", pdf, "--output-dir", output, "--pages")
+            for invalid in ("0", "7,9", "5-3", "2,,3", "", "3-"):
+                with self.subTest(pages=invalid):
+                    self.assertNotEqual(run_script(*args, invalid).returncode, 0)
+                    self.assertFalse(output.exists())
+            result = run_script(*args, "7,2-3,3")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            record = json.loads((output / "source.json").read_text())
+            self.assertEqual(
+                (record["page_count"], record["selection"], record["dpi"]),
+                (8, [2, 3, 7], 150),
+            )
+            self.assertEqual(
+                sorted(p.name for p in output.glob("*.png")),
+                ["page-002.png", "page-003.png", "page-007.png"],
+            )
+
+            subset = Path(tmp) / "excerpt.pdf"
+            with pdfium.PdfDocument(pdf) as original, pdfium.PdfDocument.new() as part:
+                part.import_pages(original, pages=[6, 7])
+                part.save(subset)
+            detail = Path(tmp) / "mapped"
+            args = ("render_pdf.py", subset, "--output-dir", detail, "--subset-of", pdf)
+            for mapping in ("", "7", "7,9", "7,7"):
+                self.assertNotEqual(run_script(*args, mapping).returncode, 0)
+                self.assertFalse(detail.exists())
+            result = run_script(*args, "7,8", "--pages", "7")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            record = json.loads((detail / "source.json").read_text())
+            self.assertEqual(record["source_sha256"], hashlib.sha256(pdf.read_bytes()).hexdigest())
+            self.assertEqual(record["subset"]["original_pages"], [7, 8])
+            self.assertEqual(record["selection"], [7])
+            self.assertEqual(
+                (detail / "page-007.png").read_bytes(),
+                (output / "page-007.png").read_bytes(),
+            )
+
+    def test_docling_table_handoff_requires_authorized_matching_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pdf = base / "mixed.pdf"
+            mixed_pdf(pdf)
+            # Minimal synthetic Docling-shaped input, not a parser quality test.
+            raw = base / "document.json"
+            doc = {
+                "schema_name": "DoclingDocument", "version": "1.10.0",
+                "pages": {str(n): {"page_no": n} for n in range(1, 9)},
+                "tables": [{
+                    "self_ref": "#/tables/0", "prov": [{"page_no": 4}],
+                    "data": {"grid": [[{"text": "Code"}], [{"text": "C"}]]},
+                }],
+                "pictures": [{"image": {"uri": "https://invalid.example/never-fetch"}}],
+            }
+            raw.write_text(json.dumps(doc))
+            run = base / "run.json"
+            metadata = {
+                "engine": "docling", "status": "candidate", "page_count": 8,
+                "source_sha256": hashlib.sha256(pdf.read_bytes()).hexdigest(),
+                "versions": {"docling": "2.134.0", "docling-core": "2.100.0"},
+                "remote_inference": False,
+                "settings": {
+                    "do_table_structure": True, "enable_remote_services": False,
+                    "table_structure_options": {"do_cell_matching": True, "mode": "accurate"},
+                    "ocr_options": {"mode": "default", "lang": ["iso:de-Latn"]},
+                },
+                "files": {"document.json": hashlib.sha256(raw.read_bytes()).hexdigest()},
+            }
+            args = ("mixed.pdf", "document.json", "--native-text", "--pages", 4)
+            record = ("--authorized", "--record", "table.json")
+            denied = handoff(base, "missing.pdf", *args[1:], "--record", "table.json")
+            self.assertIn("--authorized", denied.stderr)
+            self.assertFalse((base / "table.json").exists())
+            self.assertNotEqual(handoff(base, *args, *record).returncode, 0)
+            run.write_text(json.dumps(metadata))
+            made = handoff(base, *args, *record)
+            self.assertEqual(made.returncode, 0, made.stderr)
+            check = ("--authorized", "--check", "table.json", made.stdout.strip())
+            result = handoff(base, *args, *check)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            info = json.loads(result.stdout)
+            self.assertEqual(info["selection"], [4])
+            self.assertEqual(info["review"], [])
+            self.assertEqual(info["semantic_verification"], "requires_source_review")
+            self.assertNotEqual(handoff(base, *args, *record).returncode, 0)
+            for wrong in [(*args[:-1], 5), (args[0], args[1], "--pages", 4),
+                          ("../mixed.pdf", *args[1:]), ("https://invalid.example", *args[1:])]:
+                self.assertNotEqual(handoff(base, *wrong, *check).returncode, 0)
+            run.write_text(json.dumps({**metadata, "status": "failed"}))
+            self.assertIn("candidate", handoff(base, *args, *check).stderr)
+            run.write_text(json.dumps(metadata))
+            raw.write_text(json.dumps({**doc, "version": "99.0.0"}))
+            self.assertIn("hash", handoff(base, *args, *check).stderr)
+            metadata["files"]["document.json"] = hashlib.sha256(raw.read_bytes()).hexdigest()
+            run.write_text(json.dumps(metadata))
+            self.assertIn("format", handoff(base, *args, *record[:-1], "unknown.json").stderr)
+            # Even a hash-matched export must not point the consumer at another table.
+            doc["tables"][0]["self_ref"] = "#/tables/1"
+            raw.write_text(json.dumps(doc))
+            metadata["files"]["document.json"] = hashlib.sha256(raw.read_bytes()).hexdigest()
+            run.write_text(json.dumps(metadata))
+            mismatch = handoff(base, *args, *record[:-1], "wrong.json")
+            self.assertNotEqual(mismatch.returncode, 0)
+            self.assertIn("table reference", mismatch.stderr)
 
     def test_failed_structural_run_is_not_left_looking_like_a_candidate(self):
         from reportlab.pdfgen import canvas

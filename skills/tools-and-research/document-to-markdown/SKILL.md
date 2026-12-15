@@ -26,9 +26,9 @@ Route by task intent before starting any engine:
 
 ## Data boundary
 
-- Run document parsers locally. Public package/model downloads are allowed; public
-  document uploads are not. Do not enable hosted anydoc OCR, public liteparse OCR
-  servers, markitdown API plugins, or MinerU remote parsing/endpoints.
+- Confirm access before reading. Parse locally. Only download missing packages
+  or models with permission. No public document uploads, hosted anydoc OCR,
+  public liteparse OCR, markitdown API plugins or remote MinerU.
 - Vision fallback may use an explicitly approved company-internal endpoint or an
   authorized native agent session (parent or bounded vision child). **The actual
   provider/session must be approved to process this document**; parent permission
@@ -43,32 +43,29 @@ Route by task intent before starting any engine:
 
 1. Preserve the original and existing conversions. Establish the required language,
    output location, privacy boundary and resource constraints from the request.
-2. Inspect the PDF's text layer **and page layout**. A needs-OCR verdict tells you
-   whether text is available, not whether a page is semantically simple. Use page
-   images for layout inspection when permitted; inspect every materially different
-   layout, and identify tables, forms, multiple columns, receipts and handwriting.
-3. Choose the default below **per page or region**. Do not run every engine in a
-   ladder. Retain native text on clean digital pages; skip an obviously unsuitable
-   lightweight stage. Existing tools/resource limits matter, but never silently
-   downgrade fidelity to avoid installation or cost.
-4. Convert into an isolated candidate folder. Preserve source-page identities,
-   available structured JSON/bounding boxes and meaningful image assets.
-5. Apply the acceptance gate below against the source. Escalate only unresolved
-   pages/regions with a named failure, not just low recognition confidence.
+2. For PDFs, check **text and layout**. Use `render_pdf.py --inspect` for
+   [reusable text and layout hints](references/semantic-fidelity.md). Inspect each
+   distinct layout visually when permitted. Check reading order, columns, tables,
+   forms, receipts and handwriting regardless of text length or OCR verdict.
+3. Choose one suitable route **per page or region**. Reuse good native text;
+   don't re-extract it or run a fixed ladder of engines. Respect resource limits
+   without silently lowering fidelity.
+4. Keep raw candidates in isolated folders with page identities, structured JSON,
+   boxes and images. [Assemble a separate draft](references/semantic-fidelity.md).
+5. Check against the source. Correct only failed regions and dependent references;
+   escalate for a named failure, not a low score.
 6. Final escalation is approved vision on the original page/crop, not a text-only
    cleanup of flattened OCR. Validate that result too. If uncertainty remains,
    retain image evidence and mark it; stop rather than cycle through models.
-7. Assemble the final Markdown without silently rewriting source facts. Distinguish
-   source transcription from editorial notes. Report engines, scope of checking,
-   unresolved readings and whether vision was local, session-based or internal API.
+7. Recheck the whole draft. Preserve source facts; label editorial notes. Report
+   engines, unresolved readings, vision route (local, session or internal API) and
+   actual checks. Distinguish rendered, text-compared and visually checked pages.
 
 ## Default routes
 
-Choose one suitable route, not three mandatory stages:
-
-- **Native extraction:** anydoc for clean digital content; retain usable text.
-  Inspect layout and output even on exit 0. For page-level control or mixed simple
-  text/scan pages, consult [liteparse](references/liteparse.md).
+- **Native extraction:** if still needed, anydoc for clean digital content;
+  [liteparse](references/liteparse.md) for mixed simple text/scan pages.
+  Inspect layout and output even on exit 0.
 - **Structural parsing:** Docling for printed tables, forms, columns and structured
   scans. Use `--native-text` when digital text is usable; the existing default is
   full-page OCR for scans. Check cell associations and selections against source.
@@ -131,30 +128,28 @@ code, a confidence average, or the structural checker.
 
 - Default final deliverable: `<stem>.md` next to the input, unless the user chose
   another path. Do not replace an existing user file without authorization.
-- Helpers produce candidate folders, not the final approved reading view. Keep raw
-  engine outputs/metadata separate from reviewed Markdown and editorial notes.
-  Treat a candidate folder as incomplete when its `run.json` is missing or says
-  `status: failed`; its partial files serve diagnosis, not as a reading view.
+- Keep raw candidates and metadata separate from reviewed Markdown and notes.
+  Missing or failed `run.json` for parser candidates, or missing/incomplete
+  `source.json` for PDF inspection or rendering, means diagnosis only.
 - Use GFM headings, tables and task lists; HTML tables are acceptable for merged
   cells. Read independent page regions sequentially if Markdown cannot retain the
   original side-by-side geometry. Preserve original numbering where present.
 - Source images should be real local links/embeds, not code-formatted paths or
   unresolved image placeholders. Use angle-bracket destinations for spaces.
-- Record source hash, page identities, engine/model/settings and unresolved regions
-  in a sidecar. Tool-produced confidence is not a semantic-certification score.
+- Record source hash, pages, tools, settings and gaps. For PDF handoff or reuse,
+  follow [local evidence checks with `handoff.py`](references/local-handoff.md).
 
-Run bundled scripts with `uv run --script <skill-dir>/scripts/<name>.py --help`.
-Dependencies are inline; every helper that has dependencies carries an adjacent
-lockfile.
+Run `uv run --script <skill-dir>/scripts/<name>.py --help`. Dependencies have
+adjacent lockfiles.
 
 - `convert_docling.py input.pdf candidate-dir` — local OCR/layout/tables.
 - `convert_mineru.py input.pdf candidate-dir --tier standard|basic|advanced` — local
   SDK parsing; explicit local VLM configuration where applicable.
-- `render_pdf.py input.pdf --output-dir page-dir --dpi 150` — source inspection;
-  use 300 DPI or targeted crops for small print/handwriting.
+- `render_pdf.py input.pdf --output-dir detail --pages 7 --dpi 300` — render
+  only unclear pages at higher resolution; default: all pages at 150 DPI.
 - `crop_image.py page.png crop.png --box LEFT TOP RIGHT BOTTOM` — source pixels.
-- `check_markdown.py candidate.md --expected-pages N` — missing local images,
-  page-marker coverage and malformed GFM table rows only. **Not a semantic oracle.**
+- `assemble_markdown.py` — join selected pages without retyping them.
+- `check_markdown.py` — structure and optional `--native` text gaps, not meaning.
 
 ## Boundaries
 

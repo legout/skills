@@ -6,6 +6,10 @@ matching Git tag exists.
 
 ## Unreleased
 
+- `document-to-markdown`: `render_pdf.py --inspect` saves native PDF text and positions with a compact page overview. Use `--pages` for targeted renders and `--subset-of` to retain original numbers for mapped excerpts. Rendered pages now include interactive form fields supported by PDFium.
+- `document-to-markdown`: `assemble_markdown.py` joins selected native and Markdown pages into a new draft. `check_markdown.py --native` locates textual gaps by original page and keeps rendered pages separate from reported visual checks. Neither check certifies semantic fidelity.
+- `document-to-markdown`: `handoff.py` checks explicitly authorized local PDF evidence against the original, run records and a separately retained receipt digest. Reuse unchanged Docling tables without Markdown or another parser run. Record reviews separately for native pages, renders, crops and edited text.
+
 - `shape-design` and `planning-contract` now check that substantial specs settle observable behavior before planning. Use individually testable criteria, worked examples and counterexamples without prescribing internals. Small changes still use a short handoff.
 
 ## 0.8.0 - 2026-12-14

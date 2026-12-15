@@ -27,11 +27,11 @@ def source_hash(source):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _write_run(output, source, engine, status, note, **fields):
+def _write_run(output, source, engine, status, note, *, input_sha256=None, **fields):
     metadata = {
         "status": status,
         "source": str(source),
-        "source_sha256": source_hash(source),
+        "source_sha256": input_sha256 or source_hash(source),
         "recorded_at": datetime.now(UTC).isoformat(),
         "engine": engine,
         **fields,
@@ -44,17 +44,19 @@ def _write_run(output, source, engine, status, note, **fields):
     )
 
 
-def write_run(output, source, engine, pages, seconds, settings, packages):
+def write_run(output, source, engine, pages, seconds, settings, packages, *, files=(), input_sha256=None):
     _write_run(
         output,
         source,
         engine,
         "candidate",
         "Candidate extraction, not a verified transcription. Initialization/downloads are included in elapsed time.",
+        input_sha256=input_sha256,
         page_count=pages,
         elapsed_seconds=round(seconds, 3),
         settings=settings,
         versions={name: version(name) for name in packages},
+        **({"files": {name: source_hash(output / name) for name in files}} if files else {}),
     )
 
 
