@@ -9,13 +9,13 @@ description: Shape an idea into an approved bounded design or architectural spec
 >
 > Data-shape, boundary, idempotency, and shared-state analysis are adapted from Cursor's [`poteto-mode`](https://github.com/cursor/plugins/tree/93b00b89ef425a9c1bac0d0b317dfc49c930ac99/pstack/skills/poteto-mode) at commit `93b00b89ef425a9c1bac0d0b317dfc49c930ac99` (MIT, Copyright (c) 2026 Cursor).
 
-Classify the request before implementation. Load the [`planning-contract`](../planning-contract/SKILL.md) skill (Contract version: 1) first: it owns artifact classification, scoped authority, approvals, and handoff readiness. If it is not installed, stop and request installing `planning-contract` rather than proceeding on inherited or invented rules; never assume automatic dependency resolution.
+Before implementation, load [`planning-contract`](../planning-contract/SKILL.md) (Contract version: 1) by name for classification, authority, approval and handoff. If missing, stop and request installation; never assume dependency resolution.
 
 - **Spike:** classify and approve a feasibility question, then hand the disposable probe to `prototype-question`.
 - **Bounded:** change an existing, understood flow with a short in-chat design.
 - **Architectural:** create or reshape modules, interfaces, cross-cutting behavior, or behavior with many interacting rules; produce a written specification with observable acceptance examples.
 
-Choose the lightest path that can settle the goal safely. Escalate for a concrete consequence, such as a changed public contract or irreversible migration, not for uncertainty or file count alone.
+Choose the lightest safe path. A changed public contract or irreversible migration warrants depth; file count alone does not.
 
 ## Shared intake
 
@@ -29,9 +29,7 @@ Invoke `grilling` only for an explicit stress-test or grill request. Ordinary sh
 
 ## Capture checkpoint
 
-Before handing a shaped change to planning or implementation, run the capture checkpoint defined in `planning-contract` — the sole canonical procedure; never restate or re-edit its vocabulary, decision, behavior, or uncertainty steps here. Record the outcome with the handoff itself, never as a standalone checklist document. Consumer routes: capture resolved vocabulary through `domain-modeling` (lazily, per its own rules) and take consequential decisions to its ADR criteria rather than manufacturing an ADR for every question.
-
-Record the contract version and the available installed provenance, or `unknown`, with the handoff.
+Before planning or implementation, run the `planning-contract` capture checkpoint. Use `domain-modeling` for confirmed glossary changes and qualifying ADRs. Record the outcome, contract version and installed provenance (or `unknown`) in the handoff, not a separate checklist.
 
 ## Spike
 
@@ -44,20 +42,17 @@ Use the bounded handoff in `planning-contract`: show one observable example and 
 ## Architectural change
 
 1. Propose 2–3 viable approaches with trade-offs; recommend one.
-2. Present the design in reviewable sections: architecture, interfaces, data flow, failures, migration, and testing.
-3. Obtain approval for the complete design.
-4. Write the approved specification to the repository's established location — `project/specs/` by default (legacy `docs/specs/`), adjusted by the project mapping in `project/agents/artifacts.md` (legacy `docs/agents/artifacts.md`) — using the [`planning-contract`](../planning-contract/SKILL.md) filename convention `YYYY-MM-DD-NNNN-slug.md`, and mark it approved with a reference to the owner's approval and the exact scope and revision approved.
-5. Self-review for placeholders, contradictions, ambiguity, and excess scope.
-6. Ask the user to review the written specification.
-7. After approval, invoke `write-implementation-plan`—not an implementation skill.
-
-An ADR records why a durable choice was made; it never replaces the specification. The specification owns behavior, invariants, interfaces, and acceptance examples. The implementation plan owns only task boundaries, order, ownership, and verification.
+2. Present architecture, interfaces, data flow, failures, migration and testing as applicable. Trace a representative input through the public boundary to output and persisted state. Specify relevant data shapes, units, defaults, errors, invariants and compatibility. For state changes show what remains visible after failure, retry or migration. Keep internal choices free.
+3. Give acceptance examples with starting state, action and independently expected result. Include the counterexample most likely to fool a plausible implementation. Use a short signature, command, payload or code example when prose leaves a material ambiguity. Distinguish binding details from illustrations; don't prewrite the implementation.
+4. Apply the `planning-contract` specification sufficiency check. For example, “safe retry” leaves open whether readers see half a batch. Resolve material choices with the owner, not the planner. Check for contradictions, placeholders and excess scope.
+5. Obtain approval for the complete design. Write the spec at the mapped `project/specs/` (legacy `docs/specs/`) path using `YYYY-MM-DD-NNNN-slug.md`. A requested early draft stays proposed, with open choices explicit. Mark approved only with the owner's reference, scope and revision.
+6. Ask the owner to review the written spec. After approval invoke `write-implementation-plan`, not an implementation skill.
 
 ## Design quality
 
 Each module should have one clear purpose, a small stable interface, explicit dependencies, and an independently testable seam. Follow existing patterns unless a targeted change is needed for the approved goal. Apply YAGNI to every approach.
 
-Apply the heavier techniques below only when the problem warrants them; routine bounded changes keep boring local code:
+Use these techniques only where warranted:
 
 - For stateful or branch-heavy behavior, name the data shape first and the simplest organizing structure that removes repeated shape assumptions or makes illegal states unrepresentable — a state machine, table, typed model, or reducer. Never add structure that does not delete branches, assumptions, or invalid states.
 - For a new requirement reshaping an existing design, describe the target as if the requirement had been foundational, then compare it with the minimum safe migration from current code.

@@ -5,7 +5,7 @@ description: Canonical planning artifact and handoff contract. Use when classify
 
 # Planning Contract
 
-Contract version: 1. This is the single canonical contract for classifying planning artifacts and governing handoffs between shaping, planning, and execution. Skills that shape, plan, or execute work load this contract by name rather than copying its rules into each skill. It is locally authored in this catalog; no upstream skill applies.
+Contract version: 1. Skills that shape, plan, or execute work load this canonical artifact and handoff contract by name rather than copying its rules. Locally authored; no upstream skill applies.
 
 ## Default artifact paths
 
@@ -19,7 +19,7 @@ Contract version: 1. This is the single canonical contract for classifying plann
 | `project/agents/` | workflow configuration, including the protected project mapping |
 | root `CONTEXT.md` | single-context vocabulary; explicit multi-context projects use their owning context glossaries |
 
-The default artifact namespace is `project/`, keeping delivery artifacts separate from product, library, or user documentation under `docs/`. Legacy installations configured before this default keep the `docs/` namespace: the installer detects any existing legacy artifact directory under `docs/` and keeps generating there. Never duplicate or migrate artifacts between namespaces on your own; the installer offers an explicit owner-requested migration (`--migrate-namespace`) that moves the directories and regenerates the managed docs, and the project mapping records which namespace a project uses.
+`project/` separates delivery artifacts from product documentation under `docs/`. The installer retains `docs/` if it detects any legacy artifact directory there. Follow the recorded project mapping. Never duplicate or migrate artifacts yourself; only an owner-requested `--migrate-namespace` moves directories and regenerates managed docs.
 
 Directories are created lazily when real content exists for them. Setup never fabricates empty folders, placeholder glossaries, or fictional decisions.
 
@@ -45,7 +45,13 @@ The installer-managed project mapping lives in `project/agents/artifacts.md` (le
 
 ## Scoped authority
 
-Glossaries own terminology; ADRs own accepted architectural constraints; specifications own behavior; plans and tickets own execution decomposition. No artifact silently overrides a conflict in another scope. Current owner decisions are authoritative, but must be reconciled into the affected artifacts before dependent work proceeds.
+Glossaries own terminology; ADRs own accepted architectural constraints; specs own behavior and acceptance; plans and tickets own execution. No silent overrides across scopes. Reconcile current owner decisions into affected artifacts before dependent work proceeds.
+
+## Specification sufficiency
+
+For substantial work, could two independent implementers use the spec and its linked contracts, without the chat, choose different internals and still agree on every material observable outcome? If not, settle the difference in the spec before planning. A plan must not decide missing product behavior.
+
+Give each independently rejectable outcome a stable reference and an observable pass/fail condition. One worked example may cover several criteria. This is not a quota for criteria, code, tests or document length.
 
 ## Shaping capture checkpoint
 
@@ -80,7 +86,7 @@ Research alone, a draft specification, an ADR without behavioral acceptance, or 
 
 ## Installation and missing-contract behavior
 
-This skill is installed explicitly alongside its consumers; the skills CLI does not resolve skill-to-skill dependencies.
+Install this skill explicitly; the skills CLI does not resolve skill-to-skill dependencies.
 
 Standalone installation:
 
@@ -88,12 +94,8 @@ Standalone installation:
 npx skills add legout/skills --skill planning-contract --global --agent pi --yes --copy
 ```
 
-When installing consumers explicitly, include `planning-contract` in the same skill list so the contract is reachable after selected-skill installation, in global and project scope alike.
-
-A consumer installed without this contract must detect its absence, refuse to proceed on inherited or invented rules, and request installation of the `planning-contract` skill. It must never assume automatic dependency resolution or silently continue.
+Include `planning-contract` alongside consumers in global or project skill lists. If missing, consumers must stop and request its installation, not proceed on inherited or invented rules.
 
 ## Version and provenance
 
-This contract identifies itself as Contract version: 1. A consumer that depends on changed semantics records the contract version it was written against.
-
-At handoff, record the contract version and the available installed skill revision or provenance, such as the installed catalog revision. If exact provenance is unavailable, record `unknown` explicitly rather than claiming a reproducible installation. It is honesty about what is installed, not a package lock system.
+Consumers relying on changed semantics record their target contract version. At handoff, record the version and available installed provenance (e.g. catalog revision), or `unknown` if unavailable. This is not a package lock.

@@ -6,6 +6,8 @@ matching Git tag exists.
 
 ## Unreleased
 
+- `shape-design` and `planning-contract` now check that substantial specs settle observable behavior before planning. Use individually testable criteria, worked examples and counterexamples without prescribing internals. Small changes still use a short handoff.
+
 ## 0.8.0 - 2026-12-14
 
 - `second-brain`: the new read-only `doctor` command detects index drift, local source references and interrupted migrations. It distinguishes required actions from hints about missing evidence or integration. It never rebuilds an index or migrates files.
