@@ -1,7 +1,6 @@
 ---
 name: duckdb-wasm
 description: Build serverless single-file HTML data apps with DuckDB-WASM in the browser (CSV, Excel, Parquet, CORS HTTPS URLs, SQL editor, chart aggregations). Uses Fetch-Blob workers with automatic AlaSQL/hyparquet/SheetJS fallback, lazy two-stage SQL views, predicate/projection pushdown, automatic timestamp filters, and a default LIMIT guardrail. Design-agnostic; combine with siemens-element-canvas for Siemens branding.
-license: Proprietary
 ---
 
 # DuckDB-WASM browser data apps

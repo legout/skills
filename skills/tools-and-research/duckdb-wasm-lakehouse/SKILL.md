@@ -1,7 +1,6 @@
 ---
 name: duckdb-wasm-lakehouse
 description: Connect serverless browser DuckDB-WASM apps to S3 Lakehouse tables (Apache Iceberg on Amazon S3 Tables and SeaweedFS S3 Tables, Hive-partitioned S3 Parquet, Delta Lake via browser _delta_log workaround, and DuckLake). Enforces HTTP Range Requests, partition/metadata pruning, RAM-only credentials, and S3/REST-Catalog CORS rules. Builds on the duckdb-wasm skill.
-license: Proprietary
 ---
 
 # DuckDB-WASM Lakehouse connectors
