@@ -4,8 +4,6 @@ description: Build serverless single-file HTML data apps with DuckDB-WASM in the
 license: Proprietary
 ---
 
-Version 0.1.0 · Owner: featherbi-siemens
-
 # DuckDB-WASM browser data apps
 
 Build single-file HTML data applications (no build step, no backend) that query local files (CSV, Excel, Parquet) and public CORS-enabled HTTPS datasets via SQL directly in the browser.

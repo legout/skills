@@ -4,8 +4,6 @@ description: Connect serverless browser DuckDB-WASM apps to S3 Lakehouse tables 
 license: Proprietary
 ---
 
-Version 0.1.0 · Owner: featherbi-siemens
-
 # DuckDB-WASM Lakehouse connectors
 
 Extension skill on top of **`duckdb-wasm`** for querying remote S3 and Lakehouse tables directly from single-file HTML apps in the browser — without a backend server.
