@@ -35,16 +35,16 @@ schema or successful export cannot prove that a value belongs to the right row.
    parent relationships, source scope, units/currency, normalization and missing
    values. Ask only when business meaning is ambiguous. Do not invent a schema from
    what the parser happens to return. Use JSON by default; add CSV when requested.
-2. **Locate the evidence.** Inspect native text and materially different layouts.
-   Clean digital content may use native extraction. Structured scans/tables/forms
-   normally use the existing Docling helper; pass `--native-text` for usable digital
-   text. Retain its JSON, assets and run metadata. Use specialist alternatives only
-   for a named need, not an engine ladder. Keep original page/region identities.
+2. **Locate the evidence.** For PDF tables, read [reuse and mapping](references/pdf-tables.md)
+   before parsing. Inspect native text and distinct layouts. Use native extraction
+   for clean digital content or Docling for structured scans, tables and forms
+   (`--native-text` for usable digital text). Keep JSON, assets, run metadata and
+   original page/region identities. Use alternatives only for a named need.
 3. **Extract candidates.** Map fields and rows from source evidence, retaining raw
    readings separately from explicitly normalized values. Keep blank, absent,
    unreadable, conflicting, zero and unchecked distinct. Never infer an unreadable
-   identifier or merge differing labeled amounts, periods or currencies. Cover all
-   requested records; full transcription of unrelated paragraphs is unnecessary.
+   identifier or merge differently labeled amounts, periods or currencies. Cover
+   all requested records without transcribing unrelated text.
 4. **Verify against the source.** Check labels, associations, repeated rows, headers,
    amounts/signs, dates, identifiers and selections using original pages/crops.
    Arithmetic and parser confidence may identify a discrepancy, not resolve it.

@@ -6,6 +6,8 @@ matching Git tag exists.
 
 ## Unreleased
 
+- `document-extract`: added a PDF table example showing how to reuse a checked Docling result, follow reordered column headers, verify empty cells and detect missing records before export.
+
 ## 0.9.0 - 2026-12-15
 
 - Added `duckdb-wasm` for serverless single-file HTML data apps in the browser: DuckDB-WASM engine with automatic AlaSQL/hyparquet/SheetJS fallback, lazy two-stage SQL views (`v_raw_*` → `v_active_*`), predicate/projection pushdown, automatic timestamp filters and a default `LIMIT` guardrail; design-agnostic, combinable with the `siemens-element-canvas` design layer. Ships a reference implementation of loader, Arrow normalization, view and chart-aggregation building blocks.
