@@ -6,6 +6,8 @@ matching Git tag exists.
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-15
+
 - Added `duckdb-wasm` for serverless single-file HTML data apps in the browser: DuckDB-WASM engine with automatic AlaSQL/hyparquet/SheetJS fallback, lazy two-stage SQL views (`v_raw_*` → `v_active_*`), predicate/projection pushdown, automatic timestamp filters and a default `LIMIT` guardrail; design-agnostic, combinable with the `siemens-element-canvas` design layer. Ships a reference implementation of loader, Arrow normalization, view and chart-aggregation building blocks.
 - Added `duckdb-wasm-lakehouse`, an extension of `duckdb-wasm` for S3 Lakehouse tables from the browser: Apache Iceberg (Amazon S3 Tables, SeaweedFS REST catalogs), Hive-partitioned S3 Parquet, DuckLake over HTTP catalogs, and a Delta Lake `_delta_log` client-side pruning workaround with Web Crypto SigV4. Enforces HTTP Range Requests instead of full downloads, RAM-only credentials with one-click cleanup, and CORS templates for S3 and REST catalog endpoints.
 
