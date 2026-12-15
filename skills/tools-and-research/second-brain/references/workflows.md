@@ -29,18 +29,29 @@ Examples target project knowledge; omit `--vault knowledge` for global. Pass the
 
 ```bash
 # a decision as a dated note (does not complete integration) / an open question as a draft
-uv run <skill-dir>/scripts/sb.py --vault knowledge add "Accepted decision" -t decision \
+python3 -I "<skill-dir>/scripts/native.py" --vault knowledge add "Accepted decision" -t decision \
   --body-file /path/to/decision.md --related sources/YYYY-MM-DD/evidence.md
-uv run <skill-dir>/scripts/sb.py --vault knowledge idea "Which ownership mapping is still unknown?"
+python3 -I "<skill-dir>/scripts/native.py" --vault knowledge idea "Which ownership mapping is still unknown?"
 
 # revise an existing page: complete new body, every evidence path to keep, current hash
-uv run <skill-dir>/scripts/sb.py --vault knowledge page reference "Data schema" \
+python3 -I "<skill-dir>/scripts/native.py" --vault knowledge page reference "Data schema" \
   --body-file /path/to/revised-schema.md --related notes/YYYY-MM-DD/decision.md \
   --expect-sha256 "$(shasum -a 256 knowledge/references/data-schema.md | cut -d' ' -f1)" \
   --reason "Confirmed field mapping"
 ```
 
 `--related` records navigation; it does not replace citations beside material claims. Cite evidence anchors in the text and declare real dependencies in a `## Relations` section (`depends_on`, `derived_from`, `defined_by`, `contradicts`), so `graph impact` finds what to recheck ([formats](formats.md#relations)). New pages are `draft` ([promotion](capture-and-revisions.md#status-and-verification)). Give claims that can change (prices, APIs, versions, ownership) `--stale-after <ISO date>`; `lint` lists expired paths.
+
+## Linked drafts
+
+Before a large build show the intended captures, pages, exclusions and index work. Stay within write approval; do not pause again for already approved work.
+
+1. Run `evidence <capture-path>` on each **chosen version**. Check source ID, version, scope, hashes and sections. Use the returned anchors, not inferred slugs. A null anchor cannot identify a unique passage. A twin is not independent evidence; equal bytes do not establish source identity.
+2. Prepare a private JSON file outside the bundle: `{"pages":[{"kind":"reference","title":"Limits"},{"kind":"playbook","title":"Check"}]}`. Run `pages paths drafts.json` for final bundle-relative paths. No placeholders on disk.
+3. Add each complete Markdown `body` with relative links and any real relations. Each `related` array needs at least one existing capture path relative to the bundle; other drafts may also be listed. Optional: `tags`, `aliases`, `stale_after`; draft only. Use `page` for individual revisions.
+4. Run `pages preview drafts.json`. Resolve every numbered blocker. Only with write permission run `pages apply drafts.json --expect-preview DIGEST` using that preview's digest. Changed input, targets or evidence require a fresh preview, not a bypass.
+
+Each file appears complete, but an interrupted set can have broken links or a stale index. Withhold sharing. Search and other writes are blocked. Run `doctor`; keep `.history/sb-pages/` private and intact. For a conflict the owner saves foreign work separately and restores the expected state manually. Only then, with approval, run `pages resume JOB_ID` for that same job, even if only indexing remains. Never roll back or unlock by hand. Recheck `doctor` and `lint`.
 
 ## Project origin
 

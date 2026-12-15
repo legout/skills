@@ -1,6 +1,6 @@
 # Formats
 
-The stable shapes other readers (scripts, a later Python API, other tools) may rely on. Markdown stays authoritative; every field below is an additive OKF frontmatter key.
+The stable shapes other readers (scripts, the Python API, other tools) may rely on. Markdown stays authoritative; every field below is an additive OKF frontmatter key.
 
 ## Source ID
 

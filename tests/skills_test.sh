@@ -120,7 +120,7 @@ for relative in ("engineering/deslop/references/review.md",):
 
 # Ordinary persistence must not regress to capture-only while narrower scopes survive.
 # Only judgment rules the CLI cannot enforce are pinned here; mechanics (folders,
-# hashes, status, archiving, revision guards) are exercised by `sb.py selftest` below.
+# hashes, status, archiving, revision guards) belong to the package selftest.
 second_brain = skills_root / "tools-and-research/second-brain"
 second_brain_text = (second_brain / "SKILL.md").read_text()
 for rule in (
@@ -136,4 +136,4 @@ if errors:
 print(f"validated {len(names)} skills")
 PY
 
-python3 "$ROOT/skills/tools-and-research/second-brain/scripts/sb.py" selftest
+python3 "$ROOT/tests/second_brain_test.py"

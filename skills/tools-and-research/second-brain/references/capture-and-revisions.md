@@ -2,10 +2,10 @@
 
 ## Read and preserve evidence
 
-The CLI neither fetches URLs nor extracts PDF/Office text: read the original with the right tool first. Read `personal/` files only when the owner asks. Never store secrets in text, archived originals or metadata; if one slipped in, `sb.py retract` is the remedy ([retract a secret](maintenance-and-retrieval.md#retract-a-secret)). A generated summary is not the original source.
+The CLI neither fetches URLs nor extracts PDF/Office text: read the original with the right tool first. Read `personal/` files only when the owner asks. Never store secrets in text, archived originals or metadata; if one slipped in, `retract` is the remedy ([retract a secret](maintenance-and-retrieval.md#retract-a-secret)). A generated summary is not the original source.
 
 ```bash
-uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Existing document" \
+python3 -I "<skill-dir>/scripts/native.py" --vault knowledge capture "Existing document" \
   --source file:///path/to/project/document.pdf --body-file /path/to/excerpt.md --scope excerpt
 ```
 
@@ -16,9 +16,9 @@ Existing project files, including files under `data/`, stay where they are: a `f
 A `file://` source only works on the machine that captured it. When the bundle is shared through Git or used from several checkouts, capture with a source ID and a portable address ([formats](formats.md)):
 
 ```bash
-uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Assembly rules" \
+python3 -I "<skill-dir>/scripts/native.py" --vault knowledge capture "Assembly rules" \
   --source-id assembly-rules --source repo:docs/rules.pdf --body-file /path/to/text.md --scope full
-uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Supplier manual" \
+python3 -I "<skill-dir>/scripts/native.py" --vault knowledge capture "Supplier manual" \
   --source-id supplier-manual --source s3://team-docs/manuals/m.pdf --source-version <VersionId> \
   --original /tmp/download/m.pdf --body-file /path/to/text.md
 ```
@@ -35,7 +35,7 @@ uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Supplier manual" \
 Use `--original <file> --archive-original` only for an attachment received in this workflow or a download without a reliable project location; the task context, not a path guess, decides that. The copy goes to `_raw/`; preserved bytes are reused, never duplicated.
 
 ```bash
-uv run <skill-dir>/scripts/sb.py --vault knowledge capture "Downloaded paper" \
+python3 -I "<skill-dir>/scripts/native.py" --vault knowledge capture "Downloaded paper" \
   --source https://example.org/paper.pdf --body-file /path/to/excerpt.md \
   --original /path/to/downloaded.pdf --archive-original --scope excerpt
 ```

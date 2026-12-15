@@ -6,6 +6,9 @@ matching Git tag exists.
 
 ## Unreleased
 
+- **Breaking:** `second-brain` now requires Python 3.12+. The Native skill checks a separately installed stable `second-brain >=0.1.0,<0.2.0` CLI; use `sb` instead of the embedded script. Portable is built from the same verified wheel and runs offline without package installation. For Python 3.9–3.11 keep catalog `v0.8.0`. See [installation and rollback](README.md#second-brain-choose-one-delivery).
+- `second-brain`: inspect version-specific evidence and preview linked drafts before creating them together. Interrupted jobs block search and unrelated writes until explicit recovery. Check source counterexamples and direct answers separately from navigation, and check local job completion separately from staged sharing blockers.
+
 - `document-to-markdown`: `render_pdf.py --inspect` saves native PDF text and positions with a compact page overview. Use `--pages` for targeted renders and `--subset-of` to retain original numbers for mapped excerpts. Rendered pages now include interactive form fields supported by PDFium.
 - `document-to-markdown`: `assemble_markdown.py` joins selected native and Markdown pages into a new draft. `check_markdown.py --native` locates textual gaps by original page and keeps rendered pages separate from reported visual checks. Neither check certifies semantic fidelity.
 - `document-to-markdown`: `handoff.py` checks explicitly authorized local PDF evidence against the original, run records and a separately retained receipt digest. Reuse unchanged Docling tables without Markdown or another parser run. Record reviews separately for native pages, renders, crops and edited text.

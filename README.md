@@ -28,6 +28,32 @@ npx skills add legout/skills --skill document-extract --skill document-to-markdo
 Add `xlsx` only when workbook delivery is needed. These commands are user-run
 installation steps, not permission for a skill to install dependencies automatically.
 
+### Second Brain: choose one delivery
+
+**Native** is the [catalog skill](skills/tools-and-research/second-brain/SKILL.md).
+It requires a separately installed `second-brain` CLI, stable **>=0.1.0,<0.2.0**.
+Obtain the local wheel and SHA-256 from the maintainer. Check the digest first.
+Use Python 3.12+ with SQLite FTS5 (trigrams optional), and Git for sharing checks.
+
+```bash
+# CLI for the skill: put the tool bin directory on the host's PATH.
+uv tool install --offline /path/to/second_brain-0.1.0-py3-none-any.whl
+sb --version
+# Only for Python consumers: install separately in the application environment.
+uv pip install --offline --python .venv/bin/python /path/to/second_brain-0.1.0-py3-none-any.whl
+```
+
+For direct CLI use, replace the previous script prefix with `sb`; retain the
+arguments. The skill uses its checked launcher, not a fallback. For Python
+3.9–3.11 use the embedded skill from catalog tag `v0.8.0` in a separate
+checkout. Finish pending jobs with their original tool first. Installation
+never authorizes index changes or migration.
+
+**Portable** is a separately built skill ZIP, not a knowledge bundle. Unpack
+the verified ZIP in its own skill directory. Use the included instructions
+and Python 3.12+ without a package install. Keep data separate. Local offline
+checks do not establish cloud compatibility or session persistence.
+
 ### Cleanup migration — 0.2.0
 
 `deslop` now covers both settled changes and wider cleanup. The separate `simplify-code` skill is retired; use `/skill:deslop` with the desired scope. When installing this revision, inspect any local customizations and manually remove obsolete installed `simplify-code` copies, then refresh skill discovery. Also remove or retarget host prompt templates that still invoke the retired skill, such as Pi's `~/.pi/agent/prompts/simplify-code.md`; its old mandatory-reviewer instructions must not survive the migration. Updating the catalog alone does not remove installed copies or templates. No compatibility wrapper or second automatic trigger is provided.
@@ -166,6 +192,21 @@ bash scripts/check-skill-sources.sh
 ```
 
 ## Development
+
+To check the real Second Brain integration and build Portable from the same
+verified wheel, use Python 3.12 and offline-capable uv. Use a new ZIP path
+for each build and record its SHA-256. Without both inputs the default
+catalog run tests Native refusal and version boundaries only; CI reports
+the missing real-wheel check as skipped. Supplying only one input is an error.
+
+```bash
+export SB_WHEEL=/path/to/second_brain-0.1.0-py3-none-any.whl
+export SB_WHEEL_SHA256='replace-with-the-trusted-digest'
+bash tests/skills_test.sh
+python3 scripts/build_second_brain.py "$SB_WHEEL" "$SB_WHEEL_SHA256" second-brain-portable-0.1.0.zip
+```
+
+General catalog checks:
 
 ```bash
 for f in tests/skills_test.sh scripts/check-skill-sources.sh; do
