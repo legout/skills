@@ -6,6 +6,10 @@ matching Git tag exists.
 
 ## Unreleased
 
+## 0.9.2 - 2026-12-15
+
+- `second-brain`: the Native launcher's refusal, the skill's owner remedy and the catalog README now name the public install, `uv tool install git+https://github.com/legout/second-brain` or a wheel from its GitHub release, instead of an offline wheel obtained from the maintainer. The launcher test requires the refusal to name that install.
+
 ## 0.9.1 - 2026-12-15
 
 - `document-extract`: added a PDF table example showing how to reuse a checked Docling result, follow reordered column headers, verify empty cells and detect missing records before export.
