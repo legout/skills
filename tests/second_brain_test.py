@@ -58,6 +58,7 @@ class NativeTest(unittest.TestCase):
                     self.assertIn(b"0.1.0", result.stderr)
                     self.assertIn(b"0.2.0", result.stderr)
                     self.assertIn(b"wheel", result.stderr)
+                    self.assertIn(b"git+https://github.com/legout/second-brain", result.stderr)
                     continue
                 assert version is not None
                 self.vault.unlink()

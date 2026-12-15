@@ -9,7 +9,7 @@ Maintain a source-grounded [OKF v0.2](https://github.com/GoogleCloudPlatform/ope
 
 ## Native
 
-Before bundle access run `python3 -I "<skill-dir>/scripts/native.py" --version`. This launcher checks and runs the same installed `sb` (stable `second-brain >=0.1.0,<0.2.0`). On failure report actual vs required. Owner remedy: `uv tool install --offline <verified-local-wheel>` with Python 3.12+. Never install or switch automatically.
+Before bundle access run `python3 -I "<skill-dir>/scripts/native.py" --version`. This launcher checks and runs the same installed `sb` (stable `second-brain >=0.1.0,<0.2.0`). On failure report actual vs required. Owner remedy: `uv tool install git+https://github.com/legout/second-brain` with Python 3.12+; offline, a verified wheel from its [GitHub release](https://github.com/legout/second-brain/releases). Never install or switch automatically.
 
 ## Scope first
 

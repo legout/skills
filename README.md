@@ -31,16 +31,18 @@ installation steps, not permission for a skill to install dependencies automatic
 ### Second Brain: choose one delivery
 
 **Native** is the [catalog skill](skills/tools-and-research/second-brain/SKILL.md).
-It requires a separately installed `second-brain` CLI, stable **>=0.1.0,<0.2.0**.
-Obtain the local wheel and SHA-256 from the maintainer. Check the digest first.
+It requires a separately installed `second-brain` CLI, stable **>=0.1.0,<0.2.0**,
+from [legout/second-brain](https://github.com/legout/second-brain). For an offline host,
+take a wheel and its SHA-256 from that repository's
+[releases](https://github.com/legout/second-brain/releases) and check the digest first.
 Use Python 3.12+ with SQLite FTS5 (trigrams optional), and Git for sharing checks.
 
 ```bash
 # CLI for the skill: put the tool bin directory on the host's PATH.
-uv tool install --offline /path/to/second_brain-0.1.0-py3-none-any.whl
+uv tool install git+https://github.com/legout/second-brain
 sb --version
 # Only for Python consumers: install separately in the application environment.
-uv pip install --offline --python .venv/bin/python /path/to/second_brain-0.1.0-py3-none-any.whl
+uv pip install --python .venv/bin/python git+https://github.com/legout/second-brain
 ```
 
 For direct CLI use, replace the previous script prefix with `sb`; retain the

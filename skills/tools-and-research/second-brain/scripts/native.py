@@ -15,8 +15,8 @@ def compatible(identity: str) -> bool:
 
 def refuse(actual: str) -> None:
     sys.exit(f"Native: {actual}; expected {REQUIRED}. "
-             "Manually install a verified local wheel with uv tool install --offline <wheel> "
-             "and check PATH. No fallback.")
+             "Owner remedy: uv tool install git+https://github.com/legout/second-brain "
+             "(offline: a verified wheel from its GitHub release), then check PATH. No fallback.")
 
 
 def main() -> None:
