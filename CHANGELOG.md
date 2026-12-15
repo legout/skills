@@ -6,7 +6,10 @@ matching Git tag exists.
 
 ## Unreleased
 
+## 0.9.1 - 2026-12-15
+
 - `document-extract`: added a PDF table example showing how to reuse a checked Docling result, follow reordered column headers, verify empty cells and detect missing records before export.
+- `duckdb-wasm` and `duckdb-wasm-lakehouse`: removed the owner/version line and the `Proprietary` license field from both skill descriptions.
 
 ## 0.9.0 - 2026-12-15
 
