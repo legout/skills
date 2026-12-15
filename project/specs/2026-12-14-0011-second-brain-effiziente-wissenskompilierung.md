@@ -1,8 +1,8 @@
 # 0011 · Second Brain: verknüpftes Wissen ohne doppelte Pflege
 
-**R2 · am 2026-12-15 vom Owner mit „freigabe. und dann ersteinmal commit und push“ als Spezifikation für W1–W4 angenommen.** Ersetzt R1 vom 2026-12-14. Offene Entscheidungen sind vor der betroffenen Planung zu klären. Keine Freigabe für Paketarbeit, Änderungen an Beständen oder einen erneuten Modelllauf.
+**R3 · am 2026-12-15 vom Owner mit „freigabe“ zusammen mit [ADR 0004](../adr/0004-second-brain-sichtbarkeit-bei-abbruch.md) für die Planung von W1–W4 angenommen.** Ersetzt die [angenommene R2 bei `f93b7f8`](https://github.com/legout/skills/blob/f93b7f88918ad071b2c75e09888f08c7b8df7630/project/specs/2026-12-14-0011-second-brain-effiziente-wissenskompilierung.md). R3 präzisiert W2 und die Abgrenzung zu 0007. Keine Ausführungsfreigabe für 0011 oder 0007, Änderungen an Beständen oder Modellläufe.
 
-SHA-256 der freigegebenen R2 vor Statusänderung: `ff2064d4d71ca40c44198ce1b515d5efc335d2d3a90c6c1c1f375f0ab9cc1c70`.
+SHA-256 der freigegebenen R3 vor Statusänderung: `55798fb1c55c5d41277343734a2b37abc0e033a9fa74fb31b73f70d2b86f9bd8`.
 
 ## Ziel und Grenze
 
@@ -43,9 +43,9 @@ Ein echter Anker zur Nachbartabelle besteht W1, aber nicht die inhaltliche Prüf
 
 ### Wahl und Eingabe
 
-Einzelne `page`-Aufrufe in anderer Reihenfolge lösen einen Kreis A → B → A nicht. Rohdateien mit nachträglichem `index` umgehen Schutzregeln. **Vorschlag:** Die öffentliche Schreiboberfläche prüft alle neuen Seiten gegen ihren gemeinsamen Endstand. Zunächst nur ein lokales Bundle, bereits vorhandene Captures und neu anzulegende `draft`-Seiten. Ein Satz enthält weder Captures noch Notizen, bestehende Seiten, Änderungen am kuratierten Index oder Freigaben.
+Einzelne `page`-Aufrufe in anderer Reihenfolge lösen einen Kreis A → B → A nicht. Rohdateien mit nachträglichem `index` umgehen Schutzregeln. Die öffentliche Schreiboberfläche prüft alle neuen Seiten gegen ihren gemeinsamen Endstand. Zunächst nur ein lokales Bundle, bereits vorhandene Captures und neu anzulegende `draft`-Seiten. Ein Satz enthält weder Captures noch Notizen, bestehende Seiten, Änderungen am kuratierten Index oder Freigaben.
 
-Die Namen der folgenden Aufrufe illustrieren die Bedienung **nach** der Paketumstellung. Verbindlich vorgeschlagen sind die Trennung von Vorschau und Ausführung, die Eingabeinformationen und die beobachtbaren Ergebnisse, nicht die genaue Schreibweise der Optionen.
+Die Namen der folgenden Aufrufe illustrieren die Bedienung **nach** der Paketumstellung. Maßgeblich sind die Trennung von Vorschau und Ausführung, die Eingabeinformationen und die beobachtbaren Ergebnisse, nicht die genaue Schreibweise der Optionen.
 
 ```bash
 sb --vault knowledge pages preview paket.json
@@ -76,17 +76,24 @@ Pro Eintrag gelten Art, Titel, vollständiger Markdown-Text und die expliziten B
 
 ### Sichtbarkeit und Wiederanlauf
 
-**Empfehlung zur Entscheidung:** Alle fachlichen Fehler vorab ablehnen, während der lokalen Ausgabe aber keine atomare Sichtbarkeit über mehrere Markdown-Dateien versprechen. Eine vollständig veröffentlichte Einzeldatei kann vor ihrer Gegenseite sichtbar sein. Währenddessen ist der Bestand nicht zur Weitergabe bereit. Ein neuer Dienst oder ein anderer Speicher nur für eine atomare Momentaufnahme wäre eine andere Architektur.
+Vor der ersten Anlage prüft das Werkzeug den gesamten Satz. Bei einem Fehler in der Eingabe entsteht keine Seite. Beim Schreiben gilt die Garantie für **einzelne vollständige Dateien**, nicht für die gleichzeitige Sichtbarkeit des Satzes: Wer Markdown direkt öffnet, kann A schon lesen, obwohl der Link zu B noch ins Leere führt. Der Host darf diesen Stand nicht weitergeben. Zur Abwägung siehe [ADR 0004](../adr/0004-second-brain-sichtbarkeit-bei-abbruch.md).
 
 | Zustand | Sichtbar für Leser und Betreiber | Erlaubte Fortsetzung |
 |---|---|---|
 | Vorschau | Pfade, Voraussetzungen, Konflikte; nur bei gültigem Satz eine Bindung an Eingabe und relevanten Ausgangsstand. Keine fachlichen Dateien, Log-, Index- oder Historienänderungen. | Geänderte Eingabe erneut vorlegen. Vorschau ohne Schreibfreigabe berechtigt nicht zur Anlage. |
 | Abgelehnt | Kein Teil des Satzes angelegt. | Fehler beheben und neue Vorschau erstellen. |
-| Ausgabe unterbrochen | Null oder mehr vollständige neue Dateien, möglicherweise noch fehlende Linkziele. Auftragskennung und ausstehende Arbeit nach Prozessneustart ermittelbar. Leser dürfen den alten Suchindex nicht als aktuell gemeldet bekommen. | Nur ausdrücklich fortsetzen. Kein automatischer Rollback über fremde Änderungen. |
+| Ausgabe unterbrochen | Null oder mehr vollständige neue Dateien, möglicherweise noch fehlende Linkziele. Auftragskennung und ausstehende Arbeit nach Prozessneustart ermittelbar. Die normale Suche liefert keine Treffer. | Nur ausdrücklich fortsetzen. Kein automatischer Rollback über fremde Änderungen. |
 | Index ausstehend | Alle Inhalte und deren Logeinträge liegen vor, der Index ist nicht bestätigt. Kein Erfolg. | Nur ausstehende Arbeit nachprüfen und abschließen. Keine erneute Seitenanlage. |
 | Abgeschlossen | Alle Ziele im geprüften Stand vorhanden, Anlagen nachvollziehbar, Navigation und Index aktuell. | Fortsetzung desselben fertigen Auftrags ändert nichts. Ein neuer Auftrag darf dessen Ziele nicht überschreiben. |
 
-Die Vorschau bindet Eingaben, Zielbelegung und verwendete Beleg- und Verweisziele. Für den gewählten Vorschlag meldet `doctor` einen unterbrochenen Auftrag mit Kennung und nächster erlaubter Aktion; die normale Suche weist auf den unvollständigen Stand hin, statt alte Treffer als aktuell auszugeben. Beide lesen nur. Ein weiterer Satz im selben Bundle muss bis zur Klärung warten. Unter der Bundlesperre vor der ersten Änderung erneut prüfen. Nur eigene, nachweislich unveränderte Ergebnisse eines unterbrochenen Auftrags dürfen als erledigt gelten. Auftragsdaten bleiben privat und sind keine Voraussetzung für das Lesen eines fertigen Team-Checkouts. Wie das Werkzeug die Arbeit sichert, ist nicht Teil dieses Vertrags.
+Die Vorschau bindet Eingaben, Zielbelegung und verwendete Beleg- und Verweisziele. Unter der Bundlesperre vor der ersten Änderung erneut prüfen. Nur eigene, nachweislich unveränderte Ergebnisse eines unterbrochenen Auftrags dürfen als erledigt gelten. Auftragsdaten bleiben privat und sind keine Voraussetzung für das Lesen eines fertigen Team-Checkouts. Wie das Werkzeug die Arbeit sichert, ist nicht Teil dieses Vertrags.
+
+**Solange die Ausgabe oder der Index aussteht:**
+
+- `doctor` meldet Auftragskennung, etwaige Konflikte und die nächste erlaubte Aktion. Die normale Seiten- und Passagensuche meldet in CLI und Python ausdrücklich „Bestand unvollständig“ statt Treffern oder einer erfolgreichen leeren Suche. Beide Zugänge unterscheiden das von einem fehlenden Index. Diagnose und Suche ändern nichts.
+- CLI und Python verweigern alle anderen Schreibvorgänge im selben Bundle. Nach Abbruch darf nur die ausdrückliche Fortsetzung dieses Auftrags schreiben. Bei einem Konflikt sichert der Owner fremde Arbeit separat und stellt den erwarteten Zwischenstand manuell wieder her. Erst nach erneuter Prüfung unter der Sperre darf `resume` Fehlendes ergänzen. Andernfalls bleibt der Auftrag offen. Kein erzwungenes Entsperren, kein automatisches Zurücksetzen.
+
+**Vor der Weitergabe** prüft der Host getrennt: Meldet `doctor` lokal einen offenen Auftrag? Meldet `lint --share` Blocker im Git-Index? Nur ohne offenen Auftrag und ohne Freigabeblocker kommt eine Weitergabe infrage. Keine der Prüfungen erteilt eine Freigabe. Wie in [0008](./2026-12-14-0008-second-brain-doctor-repair.md) beurteilt `lint --share` nur den Git-Index. Direkte Git-Befehle und externe Dateiänderungen kontrolliert das Werkzeug nicht.
 
 | ID | Probe | Abnahmekriterium |
 |---|---|---|
@@ -97,6 +104,9 @@ Die Vorschau bindet Eingaben, Zielbelegung und verwendete Beleg- und Verweisziel
 | W2.5 | Dieselbe Unterbrechung, danach wird die erste Datei geändert oder gelöscht oder das zweite Ziel fremd belegt | Fortsetzung stoppt vor weiterer Änderung. Kein Ersetzen, Wiederherstellen oder Löschen fremder Arbeit; Entscheidung beim Owner. |
 | W2.6 | Indexaufbau scheitert nach der letzten Anlage | Kein erfolgreicher Abschluss. Nach Behebung und Fortsetzung liefern Suche und Navigation beide Seiten; erneutes Fortsetzen lässt Dateien, Log und Index bytegleich. |
 | W2.7 | Nach Abschluss wird die Regel fachlich geändert | Normale Einzelrevision mit aktuellem Hash, zutreffendem Grund, Belegschutz, Historie und Rücksetzung der Verifikation. Kein technischer Sammelgrund für geänderte Fakten. |
+| W2.8 | Abbruch wie W2.4 mit bisher funktionierender Suche oder Indexfehler wie W2.6 | Auch bei lesbarem Altindex melden CLI und Python für Seiten und Passagen ausschließlich den unvollständigen Stand, keine Treffer. Einzelanlage, zweiter Satz, Reparatur mit Übernahme und separater Indexaufbau bleiben ohne Änderung gesperrt. Nach Abschluss ist die Sperre aufgehoben. |
+| W2.9 | Nach W2.5 sichert der Owner die Fremdänderung und stellt den erwarteten Zwischenstand wieder her | Bis dahin nennt `doctor` den Konflikt und die nötige Klärung. Danach kann der Owner denselben Auftrag ausdrücklich fortsetzen. Ergebnis wie W2.1, kein doppelter Logeintrag. |
+| W2.10 | Bei W2.4 ist nur der vorherige, teilbare Stand gestagt. Umgekehrt liegt nach Abschluss ein gesperrter lokaler Verweis im Git-Index. | Im ersten Fall blockiert der offene Auftrag die Weitergabe trotz sauberem Git-Befund. Im zweiten blockiert der Git-Befund trotz abgeschlossenem Auftrag. |
 
 ## W3 · Belege und Geltungsbereich der Aussagen
 
@@ -128,8 +138,12 @@ Für die Abnahme Suchfragen, erwartete Aussage, maßgebliche Einschränkung und 
 
 Vor einem umfangreichen Aufbau den vorgesehenen Umfang **vor** dem Schreiben zeigen; eine vorliegende Ausführungsfreigabe erfordert keine zweite Pause. Die Übergabe nennt tatsächliche Captures, Seiten, Zurückstellungen, Such- und Beleglücken und die durchgeführten Kontrollen. Keine privaten Quellen, Prüflisten oder Einzelberichte im Katalog.
 
-## Verhältnis zu 0007 und Entscheidung vor Planung
+## Reihenfolge gegenüber 0007
 
-[0007 R3](./2026-12-12-0007-second-brain-python-paket.md), [Plan R2](../plans/2026-12-12-0007-second-brain-python-paket.md) und die vereinbarte Vergleichsbasis bleiben unverändert. **Empfehlung:** Fachliche Regeln W3 und die Leserprüfung im Skill schärfen. W1 soweit möglich aus P2 beziehen. Gemeinsames Schreiben und eine geänderte Rangfolge erst nach nachgewiesener Paketparität einmalig gemäß [ADR 0003](../adr/0003-second-brain-paketgrenze.md) ergänzen. Keine zweite eingebettete Implementierung. Vor der Planfreigabe die Reihenfolge und insbesondere die Sichtbarkeit unterbrochener Aufträge aus W2 entscheiden. Wer auch direkte Markdown-Leser vor Teilständen schützen will, benötigt eine andere Veröffentlichungsgrenze.
+[0007 R3](./2026-12-12-0007-second-brain-python-paket.md), [Plan 0007 R2](../plans/2026-12-12-0007-second-brain-python-paket.md) und [ADR 0003](../adr/0003-second-brain-paketgrenze.md) bleiben unverändert. Vergleichsbasis ist `c9a8ebb` (Skill-Tree `63aea7e`).
 
-**Übergabestand:** Planning Contract v1, installiert `fd2eb08949a360afddfeb85c308e1b5f22d71a05`, angewandter [Katalogentwurf](../../skills/workflow/planning-contract/SKILL.md) `adcc6d9288d6c5ddefd5d01b8689d65af049f9e2`. [Bestehende Begriffe](../../CONTEXT.md) gelten. Keine neue Architekturentscheidung ist angenommen. Die Sichtbarkeitsgarantie bei Zustimmung auf ADR-Bedarf prüfen. W1–W4 sind keine Erweiterung der Freigabe für 0007.
+1. **Vor der Paketparität:** W3 und die W4-Leserprobe fachlich planen. Fragen, erwartete Antworten, Einschränkungen und Belegstellen vor dem Vergleich festlegen. Bis Schritt 5 von 0007 bleibt der Katalog-Skill unverändert.
+2. **Nach dem Paritätsnachweis aus Schritt 4:** Für W1 die öffentliche Lesestrecke aus P2 übernehmen und nur fehlende Funktionen wie die gemeinsame Pfadvorschau ergänzen. W2 ausschließlich im Paket umsetzen. Das Ranking nur bei einer nachgewiesenen Lücke in W4 ändern und am selben Text mit denselben Fragen und Filtern vergleichen.
+3. **Beim gesondert freigegebenen Katalogwechsel in Schritt 5:** W3 und die W4-Leserprobe in den Skill übernehmen. Neue Paketfunktionen erst anleiten, wenn der getestete Versionsbereich sie bereitstellt. Keine zweite Implementierung im Skill.
+
+**Übergabestand:** Planning Contract v1, installiert und im [Katalog](../../skills/workflow/planning-contract/SKILL.md) `adcc6d9288d6c5ddefd5d01b8689d65af049f9e2`. [Bestehende Begriffe](../../CONTEXT.md) genügen. R3 und ADR 0004 sind die Grundlage für den [angenommenen Plan 0011 R1](../plans/2026-12-14-0011-second-brain-effiziente-wissenskompilierung.md). Die Ausführungs- und Wechselentscheidungen aus 0007 bleiben separat.

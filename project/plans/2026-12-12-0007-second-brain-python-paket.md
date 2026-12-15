@@ -1,6 +1,8 @@
 # Plan 0007 · Vom eingebetteten Skript zum Python-Paket
 
-**R2 · 2026-12-14 · vom Owner mit „Plan annehmen, noch nicht umsetzen“ angenommen, keine Ausführungsfreigabe.** Ersetzt R1. SHA-256 vor Statusänderung: `15dc91ed4fcbaba41d9ea9de288c533d6e0a76652c4b4bbe178fa56324024386`. Der Owner hat [Spec 0007 R3, P1–P5](../specs/2026-12-12-0007-second-brain-python-paket.md) und [ADR 0003](../adr/0003-second-brain-paketgrenze.md) mit „Alle drei freigeben“ für die Planung angenommen und mit „Plan R2 auf c9a8ebb“ die Referenz bestätigt. [Begriffe](../../CONTEXT.md) und Paketgrenze bleiben unverändert. Planning Contract v1, installierter Git-Blob `fd2eb08949a360afddfeb85c308e1b5f22d71a05`.
+**R3 · am 2026-12-15 vom Owner mit „freigabe und commit“ als Plan für die Schritte 1–5 angenommen. Keine Ausführungsfreigabe.** Gegenüber dem [angenommenen Plan R2](https://github.com/legout/skills/blob/ceecc009866eb2ecb96d02e3729681bcc84d26bb/project/plans/2026-12-12-0007-second-brain-python-paket.md) ändert sich nur die Auslieferung in Schritt 5. Der Owner wählte „Nur Auslieferung ändern“ und „ZIP offline prüfen, Hosts separat“. [Spec 0007 R4, P1–P6](../specs/2026-12-12-0007-second-brain-python-paket.md) und dieser Plan wurden gemeinsam angenommen. [ADR 0003](../adr/0003-second-brain-paketgrenze.md) und [Begriffe](../../CONTEXT.md) bleiben bestehen. Planning Contract v1, installierter Git-Blob `adcc6d9288d6c5ddefd5d01b8689d65af049f9e2`.
+
+SHA-256 der freigegebenen R3 vor Statusänderung: `7fd5063b9755d81c1733783df328c71c2c8af52bf2f3553c17ee39842bc9e202`.
 
 ## Referenz und Reihenfolge
 
@@ -40,14 +42,26 @@ Initialisierung, `add`, `idea`, `capture`, `page`, `verify`, Indexaufbau und `li
 - Lokal zeigt die Standardsuche den Zwilling, `--all` auch den Alt-Capture. Eine zusätzliche lokale Testseite, die nur den Alt-Capture zitiert, ist vom Zwilling aus über `supersedes` erreichbar. Der Alt-Capture ist Zwischenstation, kein eigenes Trefferziel. Der Team-Checkout benötigt weder diese Seite noch die private Zuordnung.
 - Mit dem alten Skill die unveränderten Markdown-Daten wieder lesen. Falls nötig nur den abgeleiteten Index nach Freigabe neu bauen. Erfordert der Rückweg Inhaltsänderungen, stoppen und zum Owner zurückkehren.
 
-## 5. Erst nach Paketabnahme den Katalog umstellen (P1, P5)
+## 5. Native und Portable aus demselben Paket ausliefern (P1, P5, P6)
+
+Schritt 4 bleibt der Paritätsnachweis für [Plan 0011](./2026-12-14-0011-second-brain-effiziente-wissenskompilierung.md). Dessen Paketänderungen brauchen eine eigene Freigabe. Falls sich das Wheel danach ändert, für beide Varianten den tatsächlich auszuliefernden Stand prüfen, nicht den älteren Paritätsstand als Liefernachweis verwenden.
 
 **Stopp vor dem Wechsel:** Der Owner bestätigt das erste Paketrelease, den getesteten Bereich mit inklusiver Unter- und exklusiver Obergrenze, die manuelle Bezugsquelle und die Bereitstellung des geprüften Artefakts für die Katalogprüfung. Ohne diese Entscheidungen bleibt der eingebettete Skill erhalten. Katalogversion und Paketversion sind unabhängig. Keine Veröffentlichung oder globale Installation als Teil dieses Plans.
+
+### Native: den installierten Befehl verwenden (P5)
 
 `SKILL.md`, Aufrufe in `references/`, [README](../../README.md), Changelog und [Katalogprüfung](../../tests/skills_test.sh) gemeinsam umstellen. Den manuellen Weg für CLI-Nutzer (`uv tool install` aus geprüftem Wheel) von der Installation in eine Python-Anwendungsumgebung unterscheiden. Vor dem ersten Bundlezugriff im Host die tatsächlich verwendete lokale `sb`-Datei über `--version` prüfen und genau diese aufrufen. Bei Ablehnung Ist/Soll und manuelle Abhilfe nennen. Kein Download und kein Ausweichen auf eine andere CLI. Rückweg zum eingebetteten Stand für Python 3.9–3.11 dokumentieren.
 
 **Nachweis:** In einem isolierten Host mit tatsächlich installiertem Skill expliziten Aufruf, passende Fachfrage und benachbarte Nicht-Auslösung prüfen. Untergrenze und kompatiblen Patch akzeptieren; fehlende, fremde, unlesbare, zu alte und erste ausgeschlossene Version sowie nicht freigegebene Vorabversion ablehnen. Bei Ablehnung weder Folgekommando noch Bundleänderung. Versionstest-Doubles belegen nur die Grenzfälle, nicht das Zusammenspiel mit dem echten Wheel.
 
-Die sieben fachlichen Regeln im Katalogtest behalten. Den direkten `sb.py selftest` erst ablösen, wenn das Paket seine CLI- und API-Prüfungen trägt und der Katalog die echte Installation sowie den Fehlerfall ohne Paket prüft. Dann `scripts/sb.py` und `sb_lib/` entfernen, aktive Aufrufe und CI auf verwaiste Verweise durchsuchen. Kein Übergangsskript ohne benannten Verbraucher und Wegfallbedingung. Historische Pläne nicht umschreiben. Katalog-Gates: `bash -n tests/skills_test.sh`, `python3 -m json.tool sources.json`, `bash tests/skills_test.sh`, `git diff --check`; Quellenprüfung bei geänderten Eingaben.
+### Portable: das fertige Skill-ZIP offline nutzen (P6)
 
-**Übergabe:** Paketstand, verwendetes Wheel, geprüfte Kombinationen und offene Grenzen nennen. Die fachlichen Regeln aus 0009 verbleiben im Skill; CLI-Parität beweist keine Synthesequalität. Keine reale Migration, kein MCP-Dienst und kein Ersatz für Ariadnes Wiki. Integration und Veröffentlichung bedürfen gesonderter Freigaben.
+Beim Bau das geprüfte Wheel und denselben Skill-Stand wie für Native verwenden. Aus den gemeinsamen Anleitungen die Portable-Aufrufe erzeugen, einschließlich der Beispiele in den Referenzen. Paketcode und benötigte Metadaten aus dem Wheel mit Lizenz und einem kleinen lokalen Einstieg unter `scripts/` bereitstellen. Der Einstieg delegiert an dieselbe CLI, auch für Kindprozesse. Keine zweite Implementierung, keine manuell synchronisierte Skill-Kopie, kein Entpacken oder Installieren eines Wheels zur Laufzeit. Beim Versionswechsel das ZIP neu erzeugen.
+
+**Nachweis am tatsächlichen Archiv:** Inhalt und Aufrufwege nach P6.1 prüfen. Das ZIP außerhalb beider Checkouts entpacken. Ohne Netz, Paketinstallation, `uv`, `pip` oder `sb` den dokumentierten Einstieg mit Python 3.12 aus einem anderen Verzeichnis starten. Auf unabhängigen Kopien des Zwei-Fassungen-Falls aus Schritt 3 die Fundstelle, den verweigerten Schreibversuch und den erhaltenen Dateistand mit Native vergleichen. Nach Prozessneustart den expliziten Datenordner wieder öffnen. Mit fremder CLI und fremdem Import die Herkunft des tatsächlich geladenen Pakets prüfen; fehlenden Einstieg und falsche Version getrennt vor Bundlezugriff abweisen. Ohne Git den Negativfall P6.4 prüfen. Kein Cloud-Upload als Teil dieser Abnahme.
+
+### Katalogwechsel und Übergabe
+
+Die sieben fachlichen Regeln im Katalogtest behalten. Den direkten `sb.py selftest` erst ablösen, wenn das Paket seine CLI- und API-Prüfungen trägt und der Katalog die echte Installation sowie den Fehlerfall ohne Paket prüft. Erst nach beiden Auslieferungsnachweisen die bisher gepflegten `scripts/sb.py` und `sb_lib/` aus dem Katalog entfernen, aktive Aufrufe und CI auf verwaiste Verweise durchsuchen. Kein Übergangsskript ohne benannten Verbraucher und Wegfallbedingung. Historische Pläne nicht umschreiben. Katalog-Gates: `bash -n tests/skills_test.sh`, `python3 -m json.tool sources.json`, `bash tests/skills_test.sh`, `git diff --check`; Quellenprüfung bei geänderten Eingaben.
+
+**Übergabe:** Skill-Stand, Paketversion, getesteten Native-Bereich sowie Wheel und ZIP mit SHA-256 nennen. Lokalen Offline-Nachweis nicht als Zusage für Copilot Chat, Gemini Enterprise oder sitzungsübergreifende Speicherung ausgeben. Connected bleibt außerhalb von 0007. Die fachlichen Regeln aus 0009 verbleiben im Skill; CLI-Parität beweist keine Synthesequalität. Keine reale Migration, kein MCP-Dienst und kein Ersatz für Ariadnes Wiki. Integration und Veröffentlichung bedürfen gesonderter Freigaben.
