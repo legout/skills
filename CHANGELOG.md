@@ -6,6 +6,8 @@ matching Git tag exists.
 
 ## Unreleased
 
+- **Breaking:** `second-brain` again ships its own Python 3.9+ CLI based on v0.8.0. Use `python3 <skill-dir>/scripts/sb.py` instead of the Native launcher. The catalog no longer builds Portable ZIPs or supports linked draft batches. Finish pending batches with the original tool before switching. Web and local document routing remain available.
+
 ## 0.10.0 - 2026-12-16
 
 - Added `web-to-markdown` for individual pages and scoped documentation batches with optional Crawlberg (installed CLI or `uvx` with `crawlberg-cli==2.1.1` when downloads are authorized). `second-brain` routes web and local document sources to their respective skills.

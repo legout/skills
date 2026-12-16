@@ -28,33 +28,17 @@ npx skills add legout/skills --skill document-extract --skill document-to-markdo
 Add `xlsx` only when workbook delivery is needed. These commands are user-run
 installation steps, not permission for a skill to install dependencies automatically.
 
-### Second Brain: choose one delivery
+### Second Brain
 
-**Native** is the [catalog skill](skills/tools-and-research/second-brain/SKILL.md).
-It requires a separately installed `second-brain` CLI, stable **>=0.1.0,<0.2.0**,
-from [legout/second-brain](https://github.com/legout/second-brain). For an offline host,
-take a wheel and its SHA-256 from that repository's
-[releases](https://github.com/legout/second-brain/releases) and check the digest first.
-Use Python 3.12+ with SQLite FTS5 (trigrams optional), and Git for sharing checks.
+The [skill](skills/tools-and-research/second-brain/SKILL.md) includes its own
+standard-library CLI. Run `python3 <skill-dir>/scripts/sb.py --help` with Python
+3.9+ and SQLite FTS5. No separate package or wheel is required.
 
-```bash
-# CLI for the skill: put the tool bin directory on the host's PATH.
-uv tool install git+https://github.com/legout/second-brain
-sb --version
-# Only for Python consumers: install separately in the application environment.
-uv pip install --python .venv/bin/python git+https://github.com/legout/second-brain
-```
-
-For direct CLI use, replace the previous script prefix with `sb`; retain the
-arguments. The skill uses its checked launcher, not a fallback. For Python
-3.9–3.11 use the embedded skill from catalog tag `v0.8.0` in a separate
-checkout. Finish pending jobs with their original tool first. Installation
-never authorizes index changes or migration.
-
-**Portable** is a separately built skill ZIP, not a knowledge bundle. Unpack
-the verified ZIP in its own skill directory. Use the included instructions
-and Python 3.12+ without a package install. Keep data separate. Local offline
-checks do not establish cloud compatibility or session persistence.
+When switching from Native or Portable, finish outstanding page jobs with the
+original tool first. Do not mix writers. Keep the bundle separate from the
+installation and back it up before switching. Replace the launcher, not the
+data: use the bundled script instead of `sb` or `scripts/native.py`.
+Linked draft batches are not part of this skill.
 
 ### Cleanup migration — 0.2.0
 
@@ -195,21 +179,6 @@ bash scripts/check-skill-sources.sh
 ```
 
 ## Development
-
-To check the real Second Brain integration and build Portable from the same
-verified wheel, use Python 3.12 and offline-capable uv. Use a new ZIP path
-for each build and record its SHA-256. Without both inputs the default
-catalog run tests Native refusal and version boundaries only; CI reports
-the missing real-wheel check as skipped. Supplying only one input is an error.
-
-```bash
-export SB_WHEEL=/path/to/second_brain-0.1.0-py3-none-any.whl
-export SB_WHEEL_SHA256='replace-with-the-trusted-digest'
-bash tests/skills_test.sh
-python3 scripts/build_second_brain.py "$SB_WHEEL" "$SB_WHEEL_SHA256" second-brain-portable-0.1.0.zip
-```
-
-General catalog checks:
 
 ```bash
 for f in tests/skills_test.sh scripts/check-skill-sources.sh; do
