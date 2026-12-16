@@ -6,7 +6,7 @@ matching Git tag exists.
 
 ## Unreleased
 
-- Added `web-to-markdown` for individual pages and scoped documentation batches with optional Crawlberg. `second-brain` routes web and local document sources to their respective skills.
+- Added `web-to-markdown` for individual pages and scoped documentation batches with optional Crawlberg (installed CLI or `uvx` with `crawlberg-cli==2.1.1` when downloads are authorized). `second-brain` routes web and local document sources to their respective skills.
 
 - `document-to-markdown`: optional local [Xberg CLI](https://github.com/xberg-io/xberg/releases/tag/v1.5.5) for EML, authorized MSG attachments and interactive PDF field checks. No change to default PDF or OCR routes.
 
