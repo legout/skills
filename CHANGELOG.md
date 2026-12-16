@@ -6,6 +6,8 @@ matching Git tag exists.
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-16
+
 - **Breaking:** `second-brain` again ships its own Python 3.9+ CLI based on v0.8.0. Use `python3 <skill-dir>/scripts/sb.py` instead of the Native launcher. The catalog no longer builds Portable ZIPs or supports linked draft batches. Finish pending batches with the original tool before switching. Web and local document routing remain available.
 
 ## 0.10.0 - 2026-12-16
