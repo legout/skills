@@ -1,6 +1,6 @@
 ---
 name: document-to-markdown
-description: "Convert local documents into semantically faithful, source-grounded Markdown, including scanned PDFs, tables, forms, receipts and handwriting. Use for faithful document reading, transcription, OCR or conversion to Markdown across PDF, Office, OpenDocument, EPUB, images, HTML and notebooks. Local-first with an approved internal vision fallback. Not for summarization or image understanding: for those, inspect the document's images with native vision and use this skill only when the deliverable is a faithful transcription. Use document-extract for schema-driven fields or tables as JSON/CSV; not for native Office editing or spreadsheet analysis."
+description: "Convert local documents into semantically faithful, source-grounded Markdown, including scanned PDFs, tables, forms, receipts and handwriting. Use for faithful document reading, transcription, OCR or conversion to Markdown across PDF, Office, OpenDocument, EPUB, images, HTML, EML/MSG and notebooks. Local-first with an approved internal vision fallback. Not for summarization or image understanding: for those, inspect the document's images with native vision and use this skill only when the deliverable is a faithful transcription. Use document-extract for schema-driven fields or tables as JSON/CSV; not for native Office editing or spreadsheet analysis."
 ---
 
 # Document to Markdown
@@ -80,13 +80,14 @@ simple single-column scans without layout/form requirements; [MinerU Standard or
 Basic](references/structured-pdf.md) for difficult receipts/reading order or resource
 constraints. They are alternatives, not automatic retries or quality guarantees.
 
-Other document routes are unchanged:
+Other routes:
 
 - Office/OpenDocument/RTF/EPUB/CSV: `npx -y @firecrawl/anydoc input -o output.md`;
   [anydoc reference](references/anydoc.md).
 - Mixed text/scan PDF with simple layouts: preserve native pages with
   [liteparse](references/liteparse.md); send complex regions to structural parsing.
-- HTML/IPYNB/MSG/JSON/XML: [markitdown fallback](references/fallbacks.md); `.zip`:
+- EML, MSG with attachments, or interactive PDF field states: [optional local Xberg](references/xberg.md).
+- HTML/IPYNB/JSON/XML or MSG body only: [markitdown fallback](references/fallbacks.md); `.zip`:
   list and extract first, then route each member (same reference).
 - Encrypted PDF: decrypt once with qpdf, then apply the same routing and checks.
 - Requested fields/tables as JSON/CSV: discover `document-extract`; it owns the

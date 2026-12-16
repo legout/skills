@@ -6,6 +6,10 @@ matching Git tag exists.
 
 ## Unreleased
 
+- Added `web-to-markdown` for individual pages and scoped documentation batches with optional Crawlberg. `second-brain` routes web and local document sources to their respective skills.
+
+- `document-to-markdown`: optional local [Xberg CLI](https://github.com/xberg-io/xberg/releases/tag/v1.5.5) for EML, authorized MSG attachments and interactive PDF field checks. No change to default PDF or OCR routes.
+
 ## 0.9.2 - 2026-12-15
 
 - `second-brain`: the Native launcher's refusal, the skill's owner remedy and the catalog README now name the public install, `uv tool install git+https://github.com/legout/second-brain` or a wheel from its GitHub release, instead of an offline wheel obtained from the maintainer. The launcher test requires the refusal to name that install.

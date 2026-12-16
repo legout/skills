@@ -11,6 +11,14 @@ python3 -I "<skill-dir>/scripts/native.py" --vault knowledge capture "Existing d
 
 Existing project files, including files under `data/`, stay where they are: a `file://` source is hashed and linked in place. The hash identifies the observed version; it does not preserve the bytes. When old local versions matter, rely on the owner's backup or version control.
 
+## Web pages
+
+Use one capture per successfully read page. Pass its stable HTTPS address as
+`--source` and the checked Markdown as `--body-file`. Never strip a query or
+fragment if that changes the document; ask for a stable address instead.
+Keep page headings distinct for passage citations. On refresh reuse the same
+source identity and compare versions. A crawler's link list is not evidence.
+
 ## Portable captures for shared bundles
 
 A `file://` source only works on the machine that captured it. When the bundle is shared through Git or used from several checkouts, capture with a source ID and a portable address ([formats](formats.md)):

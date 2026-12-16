@@ -113,7 +113,8 @@ Until the first tag is published, `0.1.0` remains unreleased. To inspect any pub
 - **`handoff`** — redacted handoff for a fresh agent session.
 - **`last30days`** — recent social, community, video, GitHub, and web research.
 - **`research`** — primary-source research captured in a repository note.
-- **`second-brain`** — source-grounded local knowledge wiki and memory.
+- **`second-brain`** — source-grounded local knowledge wiki and memory. Uses `web-to-markdown` for websites and `document-to-markdown` for local documents when available.
+- **`web-to-markdown`** — source-linked Markdown from individual pages and bounded documentation sites, optionally using Crawlberg.
 - **`marimo-notebook`** — file-based marimo notebooks.
 - **`marimo-pair`** — live marimo-kernel collaboration.
 - **`pi-custom-model`** — explicit custom Pi model registration.
