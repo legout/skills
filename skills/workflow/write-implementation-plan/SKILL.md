@@ -19,7 +19,7 @@ Write for an implementer with no conversational context. Specifications own beha
 
 ## Lean verification default
 
-Use the cheapest check that proves the goal against an independent expectation (approved criterion, worked example, trusted reference). A strong existing test can be the whole proof. For a CLI, UI or protocol claim, drive the real surface and read back persisted state where relevant. Prefer an applicable `verify-<project>` journey. A real bug with a cheap, stable reproduction gets a failing regression test first; otherwise verify the fix with the closest practical reproduction. For new behavior, add a lasting test for a named regression risk.
+Choose the cheapest check against an approved example or trusted reference. Exercise the real interface and read back persisted state where relevant. Reuse a suitable test or `verify-<project>` journey. A cheap, stable bug reproduction goes red first. For new work, specify the expected result up front, not a batch of failing tests. Assign a lasting test for a named regression risk.
 
 Size the evidence to the change:
 - **low risk** — use a focused existing check or diff for mechanical changes; for a behavior-preserving refactor compare representative public outputs to the known-good baseline.
@@ -43,13 +43,15 @@ Use the repository's established plan location. If none exists, propose a locati
 
 ## Plan and goal slices
 
-Link the approved source, its scope and revision, the approval reference and capture-checkpoint outcome. Map every criterion to a goal without copying the spec. Record only constraints that affect delivery.
+Link the approved source, scope, revision, approval and capture outcome. Map every criterion to a goal without copying the spec.
+
+For product work, lead with **First usable version**: who can do what, how to try it on safe data, the expected result, essential protections and explicit exclusions. Put only necessary prerequisites ahead of it. Show this path as soon as it works; keep later approved extensions and hardening in their own goals. A preview is not a new ticket, approval stop or substitute for acceptance.
 
 Keep one owner on an end-to-end result. Split when one result can be accepted independently, another owner needs a stable interface, or a risky intermediate state must be verified before proceeding. Setup, prefactoring and documentation stay with the result that needs them unless they meet the same split rule. A task is a verifiable outcome, not a checklist of edits.
 
 **Wide refactors are the exception.** One mechanical change (rename a column, retype a shared symbol) whose blast radius spans the codebase has no green vertical slice. Sequence it as expand–contract: add the new form beside the old; migrate call sites in batches sized by blast radius, each batch its own task blocked by the expand and green because the old form still exists; delete the old form in a final task blocked by every migrate batch. If even batches cannot stay green, keep the sequence on a shared integration branch and promise green only at the final integrate-and-verify task; judge per-task coherence against that branch, not main.
 
-For each goal, give the observable end state and the evidence that will distinguish success from failure. Link shared boundaries once. Name exact files only for a binding contract, writer coordination or an executor that requires them. Let the implementer choose the steps.
+For each goal state the observable result, risk and evidence. Separate phase from risk: a migration in an MVP still needs preservation proof. Name a separate tester or verifier only for a specific independence need or required gate. Pin files only for coordination or binding requirements.
 
 Acceptance belongs to the goal. Add a separate final verification task only for a claim that first becomes observable on the integrated result, or when the project requires one. Exercise that result on its real surface. Don't duplicate a journey already proven on the applicable artifact.
 

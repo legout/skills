@@ -154,11 +154,13 @@ grilling ────────────┘          |
                                ├─ architectural spec -> thin plan ──────┤
                                └─ architectural spec -> tracker tickets ┘
 
-shape design -> prototype spike -> shape design
+shape design -> optional disposable probe -> shape design
 
 unexpected failure -> systematic-debugging
 completion claim   -> verification-before-completion
 ```
+
+For new products, aim for a first usable journey in the real application. Show how to try it early, then extend and harden it. This is not a required sequence of documents. Check risks when they arise, not just before release.
 
 ADRs explain why; specifications define behavior and acceptance; plans define executable units. Tracker tickets replace—rather than duplicate—the plan when durable coordination is required.
 

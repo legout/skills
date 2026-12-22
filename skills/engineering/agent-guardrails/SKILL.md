@@ -29,9 +29,10 @@ An explicitly unsupported case is not a finding or follow-up ticket unless it al
 ## Tests and evidence
 
 - **Justify each check**: name a reachable failure, give an independently justified expected result, and use the cheapest stable seam that catches the failure.
-- **Regression tests**: a real bug with a cheap, stable reproduction gets a failing regression test first; sharpen an existing test if possible. Otherwise use the closest practical reproduction to verify the fix. For new behavior, add a lasting test for a named regression risk, not merely because the behavior is new.
+- **Test order:** for a bug with a cheap, stable reproduction, make a regression test fail first; prefer sharpening an existing test. Otherwise verify with the closest practical reproduction. For new behavior, agree the expected result first. A reversible UI or workflow may be built and tried before adding lasting tests for named regression risks. Use one red → green example at a time for tricky rules or assigned TDD, not a speculative test batch.
+- **Protect early:** check integrity, access and irreversible changes before exposing data or crossing the risky boundary, even in an MVP. An independent expectation need not require a separate agent. Required checks and role separation still bind.
 - **Independent oracle**: expected values come from requirements, hand-worked examples, a trusted reference, or a real bug. Never copy them from implementation output or from another agent's agreement. Assert observable behavior. Use mocks or private-shape assertions only where a contract requires them.
-- **No ceremony**: no automatic broad suites, coverage quotas, certification matrices, mutation campaigns, or repeat-until-green. Mandatory project or CI gates and explicit authorization still bind. Reuse passing evidence that satisfies a mandatory gate; otherwise run it and state its cost, asking first only if it would exceed a budget the human set.
+- **No ceremony**: no automatic broad suites, coverage quotas, certification matrices, mutation campaigns, or repeat-until-green. Reuse evidence satisfying mandatory project or CI gates; otherwise run them and state the cost, asking first only if it exceeds a human-set budget. Respect explicit authorization limits.
 - **Reuse evidence**: before every run, compare the delta with the check's code, tests, inputs, dependencies and environment. Reuse passing evidence across commits and handoffs when those remain applicable; a new SHA, role or final label alone is not a reason to rerun. Run only checks affected by the delta or a specific failure hypothesis. An explicit exact-head gate still binds; never present reused evidence as a run on a different SHA.
 - **A failure authorizes nothing broader**: investigate the named failure with the smallest relevant check; do not automatically rerun a full suite after a fix. Required gates still bind. Do not weaken expectations; stop or escalate instead of looping.
 - **Retiring tests**: retire a test only for behavior that was itself retired, or when a surviving assertion is mapped to it. AI authorship is not evidence for deletion. To slim a suite, use `test-diet`.
@@ -63,9 +64,9 @@ Paste this block into **every fresh-context reviewer prompt**, replacing the pla
 
 ```text
 Review <base>..<head> against: <approved criteria>.
-Real callers/inputs/environment: <facts>. Written project rules: <paths/rules>.
+Real callers/inputs/environment: <facts>. Approved scope and exclusions: <boundary>. Written project rules: <paths/rules>.
 Written conventions are binding; their violation is must-fix. Unwritten
-preferences are taste and never block. Report only a named requirement or
+preferences and excluded future features never block. Report only a named requirement or
 written-rule violation that this change caused or worsened, is reachable in
 real use, matters, and has a proportionate response.
 Security: review only a touched boundary (untrusted/external input,

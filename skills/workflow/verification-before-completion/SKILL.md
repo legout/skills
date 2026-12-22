@@ -15,8 +15,8 @@ NO COMPLETION CLAIMS WITHOUT VERIFICATION EVIDENCE MATCHING THE CLAIM
 
 Before a success claim, commit, or PR:
 
-1. Identify the command or observation that proves each claim, exercised on the same surface the claim names.
-2. Base the claim on applicable evidence: run that focused check now, or reuse verified evidence whose relevant code, tests, inputs, and environment still match — an identical tree is a sufficient case, not the only one. Add no test or command without a named reachable scenario; coverage percentage and duplicate evidence are not goals. Required project checks still apply. Current-state claims (a service running now, an artifact present now) need current observation; past results do not establish them.
+1. State the claim and prove it on the surface it names. A prototype answers a question; an MVP demonstrates the agreed journey; an extension proves its change; hardening proves named failure cases. A preview reports how to try the observed result and what remains unchecked. It does not certify acceptance, merge or release readiness.
+2. Run the focused check or reuse passing evidence when relevant code, tests, inputs, dependencies and environment still match. No duplicate checks or coverage quotas. Required project gates still apply. Current-state claims (a service running now, an artifact present now) need current observation.
 3. Read its full relevant output and check exit status and failure counts.
 4. Inspect the VCS diff for delegated or file-changing work.
 5. Restate the approved task in one sentence, compare the result against its requirements and written conventions, and choose `accept / fix / hand back / ask`. Extra ideas get one line, not code. Disposition reviewer findings before repairing: reject failed gates, fix small in-scope violations, hand large/out-of-scope work to the human. One fix pass and one delta recheck; unresolved findings go to the human, whose answer authorizes the next round or as many as it names.

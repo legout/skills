@@ -6,6 +6,8 @@ matching Git tag exists.
 
 ## Unreleased
 
+- **Product workflow:** shape and plan a first usable journey before extensions. Distinguish a preview from acceptance; choose test order by risk without postponing data protection, regression checks or mandatory gates.
+
 ## 0.11.0 - 2026-12-16
 
 - **Breaking:** `second-brain` again ships its own Python 3.9+ CLI based on v0.8.0. Use `python3 <skill-dir>/scripts/sb.py` instead of the Native launcher. The catalog no longer builds Portable ZIPs or supports linked draft batches. Finish pending batches with the original tool before switching. Web and local document routing remain available.

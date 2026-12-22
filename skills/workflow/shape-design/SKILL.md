@@ -17,15 +17,17 @@ Before implementation, load [`planning-contract`](../planning-contract/SKILL.md)
 
 Choose the lightest safe path. A changed public contract or irreversible migration warrants depth; file count alone does not.
 
+For a new product, propose the smallest **MVP** worth keeping: one user, one real end-to-end task, one observable result. Reuse working parts. Distinguish it from a disposable prototype, an extension to an existing flow, or hardening for real use. These are goals, not mandatory stages.
+
 ## Shared intake
 
 1. Read project instructions, relevant files, recent changes, and any established context map or decision records.
 2. Resolve factual questions from the repo first.
-3. Ask the owner only about decisions that change the outcome, scope or risk; give a recommendation.
+3. Resolve choices affecting this outcome, safety or costly-to-reverse contracts now. Separate release decisions from options best settled by trying the result. Recommend the simplest supported behavior; ask before narrowing approved scope.
 4. Challenge ambiguous domain terms with concrete scenarios. Invoke `domain-modeling` only when actively changing the glossary or recording an ADR.
-5. State non-goals and observable success criteria.
+5. Show how to try the result, what must hold from day one and what is deliberately out of scope.
 
-Invoke `grilling` only for an explicit stress-test or grill request. Ordinary shaping stops when the material choices needed for an approved design are settled; it does not exhaust every branch.
+Use `grilling` only on request. Stop when the material choices for this scope are settled.
 
 ## Capture checkpoint
 
