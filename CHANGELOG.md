@@ -6,6 +6,8 @@ matching Git tag exists.
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-22
+
 - **Product workflow:** shape and plan a first usable journey before extensions. Distinguish a preview from acceptance; choose test order by risk without postponing data protection, regression checks or mandatory gates.
 
 ## 0.11.0 - 2026-12-16
